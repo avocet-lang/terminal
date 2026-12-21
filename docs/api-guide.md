@@ -24,7 +24,7 @@ native\build.bat
 ```toml
 [package]
 name = "my-tui-app"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2026"
 
 [dependencies]
@@ -210,7 +210,7 @@ fn run() -> Result<(), error.TerminalError> {
 
 ### 3.1. `terminal` (진입점)
 
-- `pub const VERSION: str = "0.1.0"`
+- `pub const VERSION: str = "0.1.1"`
 - `pub fn version() -> str` — 라이브러리 버전 문자열 반환
 - `pub fn active_platform() -> terminal.Platform` — 현재 실행 OS(`Linux`, `Windows`, `Unknown`) 반환
 
@@ -386,6 +386,22 @@ fn run() -> Result<(), error.TerminalError> {
 
 - **Windows**: `ReadConsoleInputW`에서 `Ctrl`/`Alt` 좌우 및 `Shift` 스캔코드 추적이 기본 동작합니다.
 - **Linux**: `terminal.enable_enhanced_keyboard(term)` 호출 시 Kitty Keyboard Protocol 지원 터미널(Kitty, WezTerm, Ghostty, Alacritty, Foot 등)에서 좌/우 수식 키를 구분하며, 미지원 터미널에서는 `ctrl = true`, `ctrl_side = ModifierSide.Unknown`으로 안전하게 폴백합니다.
+
+#### 플랫폼·터미널별 주요 키 이벤트 지원 매트릭스
+
+| 키 조합 | Windows (`ReadConsoleInputW`) | POSIX 레거시 ANSI | POSIX Kitty (`enhanced_keyboard`) |
+| :--- | :--- | :--- | :--- |
+| `Enter` | `KeyCode.Enter` | `KeyCode.Enter` (`\r`, `\n`) | `KeyCode.Enter` (`CSI 13 u`) |
+| `Shift+Enter` / `Ctrl+Enter` | `KeyCode.Enter` + 수식 키 | 수식 키 미구분 (대부분 `Enter`) | `KeyCode.Enter` + 수식 키 |
+| `Ctrl+J` (`0x0A`) | `KeyCode.Char("j")` + `ctrl` | `KeyCode.Enter` (수식 키 없음 — 하위 호환 유지) | `KeyCode.Char("j")` + `ctrl` |
+| `Backspace` | `KeyCode.Backspace` | `KeyCode.Backspace` (`0x7F`, `0x08`) | `KeyCode.Backspace` (`CSI 127 u`) |
+| `Ctrl+Backspace` | `KeyCode.Backspace` + `ctrl` | 터미널 의존 (`0x08` 전송 시 일반 `Backspace`와 미구분) | `KeyCode.Backspace` + `ctrl` |
+| `Ctrl+Left` / `Ctrl+Right` | `Left` / `Right` + `ctrl` | `Left` / `Right` + `ctrl` (`CSI 1;5D/C`) | `Left` / `Right` + `ctrl` |
+| `Ctrl+Shift+Left/Right` | `Left` / `Right` + `ctrl+shift` | `Left` / `Right` + `ctrl+shift` (`CSI 1;6D/C`) | `Left` / `Right` + `ctrl+shift` |
+| `Shift+Home` / `Shift+End` | `Home` / `End` + `shift` | `Home` / `End` + `shift` (`CSI 1;2H/F`) | `Home` / `End` + `shift` |
+| `Ctrl+Home` / `Ctrl+End` | `Home` / `End` + `ctrl` | `Home` / `End` + `ctrl` (`CSI 1;5H/F`) | `Home` / `End` + `ctrl` |
+| `Shift+Tab` | `KeyCode.BackTab` + `shift` | `KeyCode.BackTab` + `shift` (`CSI Z`) | `KeyCode.BackTab` + `shift` |
+| `Ctrl+A` / `C` / `X` / `V` / `Z` / `Y` | `Char("a".."z")` + `ctrl` | `Char("a".."z")` + `ctrl` (`0x01..0x1A`) | `Char("a".."z")` + `ctrl` |
 
 ---
 

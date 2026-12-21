@@ -1,9 +1,11 @@
 // Declarative TUI widget models, focus/hit-testing, and Node<Msg> tree builders.
+use event
 use geometry
 use style
 use tui.buffer as buffer
 use tui.layout as layout
 
+/// Border line style drawn around a `Block`.
 pub enum BorderStyle {
     Plain
     Rounded
@@ -13,31 +15,38 @@ pub enum BorderStyle {
     Borderless
 }
 
+/// Line wrapping mode used by `Paragraph` and `TextArea`.
 pub enum WrapMode {
     NoWrap
     Word
     Char
 }
 
+/// Unique identifier for a focusable widget region.
 pub struct FocusId {
     pub id: str
 }
 
+/// Ordered list of focusable IDs and the currently active focus target.
 pub struct FocusOrder {
     pub ids: [FocusId] = []
     pub active: FocusId? = none
 }
 
+/// Bounding rectangle associated with a `FocusId` produced during rendering.
 pub struct HitRegion {
     pub id: FocusId
     pub area: geometry.Rect
 }
 
+/// Metadata returned by `render_node` containing hit regions, cursor, and modal state.
 pub struct RenderResult {
     pub hits: [HitRegion] = []
     pub cursor: geometry.Position? = none
+    pub modal_active: bool = false
 }
 
+/// Bordered container widget with optional title, padding, and background style.
 pub struct Block {
     pub title: str? = none
     pub title_alignment: geometry.Alignment = geometry.Alignment.Left
@@ -47,43 +56,73 @@ pub struct Block {
     pub style: style.Style = style.Style {}
 }
 
+/// Multi-line text display widget supporting alignment, wrapping, scrolling, and scrollbar.
 pub struct Paragraph {
     pub text: str
     pub style: style.Style = style.Style {}
     pub alignment: geometry.Alignment = geometry.Alignment.Left
     pub wrap: WrapMode = WrapMode.Word
     pub scroll_offset: i64 = 0
-    invariant scroll_offset >= 0
+    pub scroll_x: i64 = 0
+    pub show_scrollbar: bool = false
+    invariant scroll_offset >= 0 and scroll_x >= 0
 }
 
+/// Single styled text segment inside a `RichLine`.
+pub struct Span {
+    pub text: str
+    pub style: style.Style = style.Style {}
+}
+
+/// Sequence of styled `Span` segments rendered on a single line.
+pub struct RichLine {
+    pub spans: [Span] = []
+}
+
+/// Flattened tree entry used by the `Tree` widget.
+pub struct TreeItem {
+    pub label: str
+    pub depth: i64 = 0
+    pub has_children: bool = false
+    pub expanded: bool = false
+    pub style: style.Style = style.Style {}
+    invariant depth >= 0
+}
+
+/// Single entry rendered by a `List` widget.
 pub struct ListItem {
     pub text: str
     pub style: style.Style = style.Style {}
 }
 
+/// Selection and scroll state shared by `List` and `Tree` widgets.
 pub struct ListState {
     pub selected: i64? = none
     pub scroll_offset: i64 = 0
     invariant scroll_offset >= 0
 }
 
+/// Column header, width constraint, and alignment for a `Table` widget.
 pub struct TableColumn {
     pub header: str
     pub constraint: layout.Constraint
     pub alignment: geometry.Alignment = geometry.Alignment.Left
 }
 
+/// Single row of cell strings and base style for a `Table` widget.
 pub struct TableRow {
     pub cells: [str]
     pub style: style.Style = style.Style {}
 }
 
+/// Selected row and scroll offset state for a `Table` widget.
 pub struct TableState {
     pub selected_row: i64? = none
     pub scroll_offset: i64 = 0
     invariant scroll_offset >= 0
 }
 
+/// Value, cursor, placeholder, focus, and selection state for a single-line `TextInput`.
 pub struct TextInputState {
     pub value: str = ""
     pub cursor: i64 = 0
@@ -93,6 +132,44 @@ pub struct TextInputState {
     invariant cursor >= 0
 }
 
+/// Value, cursor, scroll, wrap, line-number, and selection state for a multiline `TextArea`.
+pub struct TextAreaState {
+    pub value: str = ""
+    pub cursor: i64 = 0
+    pub scroll_row: i64 = 0
+    pub scroll_col: i64 = 0
+    pub desired_col: i64? = none
+    pub placeholder: str = ""
+    pub focused: bool = false
+    pub selection_start: i64? = none
+    pub show_line_numbers: bool = false
+    pub wrap: WrapMode = WrapMode.Word
+    invariant cursor >= 0 and scroll_row >= 0 and scroll_col >= 0
+}
+
+/// Snapshot of text, cursor, and selection stored in an `EditHistory` stack.
+pub struct EditSnapshot {
+    pub value: str = ""
+    pub cursor: i64 = 0
+    pub selection_start: i64? = none
+    invariant cursor >= 0
+}
+
+/// Bounded undo/redo history stack for `TextInputState` and `TextAreaState`.
+pub struct EditHistory {
+    pub undo_stack: [EditSnapshot] = []
+    pub redo_stack: [EditSnapshot] = []
+    pub max_entries: i64 = 100
+    invariant max_entries >= 1
+}
+
+/// Result of an undo or redo step containing the updated history and restored snapshot.
+pub struct HistoryStep {
+    pub history: EditHistory
+    pub snapshot: EditSnapshot? = none
+}
+
+/// Progress bar widget configuration with clamped ratio in `[0.0, 1.0]`.
 pub struct Gauge {
     pub ratio: f64 = 0.0
     pub label: str? = none
@@ -101,6 +178,7 @@ pub struct Gauge {
     invariant ratio >= 0.0 and ratio <= 1.0
 }
 
+/// Horizontal tab bar configuration.
 pub struct Tabs {
     pub titles: [str]
     pub selected: i64 = 0
@@ -109,6 +187,7 @@ pub struct Tabs {
     invariant selected >= 0
 }
 
+/// Centered overlay dialog configuration with optional title and backdrop style.
 pub struct Modal {
     pub title: str? = none
     pub width: layout.Constraint = layout.Constraint.Percentage(60)
@@ -116,19 +195,23 @@ pub struct Modal {
     pub backdrop_style: style.Style = style.Style {}
 }
 
+/// Declarative UI tree node parameterized by the message type `Msg`.
 pub enum Node<Msg> {
     Empty
     Spacer(i64)
     Text(str, style.Style)
     Paragraph(Paragraph)
+    RichParagraph([RichLine], geometry.Alignment, i64)
     Focusable(FocusId, [Node<Msg>])
     Block(Block, [Node<Msg>])
     Padding(geometry.Padding, [Node<Msg>])
     Column(layout.Layout, [Node<Msg>])
     Row(layout.Layout, [Node<Msg>])
     List([ListItem], ListState, style.Style)
+    Tree([TreeItem], ListState, style.Style)
     Table([TableColumn], [TableRow], TableState, style.Style)
     TextInput(TextInputState, style.Style)
+    TextArea(TextAreaState, style.Style)
     Button(str, Msg, style.Style, bool)
     Checkbox(str, bool, Msg, style.Style)
     Gauge(Gauge)
@@ -137,94 +220,147 @@ pub enum Node<Msg> {
 }
 
 // ---------- Declarative node constructors ----------
+/// Creates an empty node that renders nothing.
 pub fn empty<Msg>() -> Node<Msg> {
     return Node.Empty
 }
 
+/// Creates a flexible empty spacer with the given fill `weight`.
 pub fn spacer<Msg>(weight: i64 = 1) -> Node<Msg>
     requires weight >= 0
 {
     return Node.Spacer(weight)
 }
 
+/// Creates a single-line unstyled text node.
 pub fn text<Msg>(content: str) -> Node<Msg> {
     return Node.Text(content, style.default_style())
 }
 
+/// Creates a single-line styled text node.
 pub fn styled_text<Msg>(content: str, s: style.Style) -> Node<Msg> {
     return Node.Text(content, s)
 }
 
+/// Creates a `Paragraph` node.
 pub fn paragraph<Msg>(spec: Paragraph) -> Node<Msg> {
     return Node.Paragraph(spec)
 }
 
+/// Constructs a styled `Span`.
+pub fn span(content: str, s: style.Style = style.Style {}) -> Span {
+    return Span { text: content, style: s }
+}
+
+/// Constructs a `RichLine` from a list of `Span` segments.
+pub fn rich_line(spans: [Span]) -> RichLine {
+    return RichLine { spans: spans }
+}
+
+/// Creates a multi-style paragraph node from `RichLine` entries.
+pub fn rich_paragraph<Msg>(lines: [RichLine], alignment: geometry.Alignment = geometry.Alignment.Left, scroll_offset: i64 = 0) -> Node<Msg>
+    requires scroll_offset >= 0
+{
+    return Node.RichParagraph(lines, alignment, scroll_offset)
+}
+
+/// Creates a single-line multi-style text node from `Span` segments.
+pub fn rich_text<Msg>(spans: [Span]) -> Node<Msg> {
+    return Node.RichParagraph([RichLine { spans: spans }], geometry.Alignment.Left, 0)
+}
+
+/// Creates a flattened `Tree` widget node using `ListState`.
+pub fn tree<Msg>(items: [TreeItem], state: ListState, highlight_style: style.Style = style.Style {}) -> Node<Msg> {
+    return Node.Tree(items, state, highlight_style)
+}
+
+/// Wraps `child` with a `FocusId` hit region recorded during rendering.
 pub fn focusable<Msg>(id: FocusId, child: Node<Msg>) -> Node<Msg> {
     return Node.Focusable(id, [child])
 }
 
+/// Wraps `child` in a plain bordered `Block` with an optional title.
 pub fn block<Msg>(title: str?, child: Node<Msg>) -> Node<Msg> {
     return Node.Block(Block { title: title }, [child])
 }
 
+/// Wraps `children` in a `Block` with custom border, title, padding, and style.
 pub fn block_with<Msg>(spec: Block, children: [Node<Msg>]) -> Node<Msg> {
     return Node.Block(spec, children)
 }
 
+/// Wraps `child` with inner `Padding`.
 pub fn padding<Msg>(pad: geometry.Padding, child: Node<Msg>) -> Node<Msg> {
     return Node.Padding(pad, [child])
 }
 
+/// Arranges `children` vertically using inferred layout constraints.
 pub fn column<Msg>(children: [Node<Msg>]) -> Node<Msg> {
     let spec = layout.Layout { direction: layout.Direction.Vertical }
     return Node.Column(spec, children)
 }
 
+/// Arranges `children` vertically using an explicit `Layout` specification.
 pub fn column_with<Msg>(spec: layout.Layout, children: [Node<Msg>]) -> Node<Msg> {
     let mut l = spec
     l.direction = layout.Direction.Vertical
     return Node.Column(l, children)
 }
 
+/// Arranges `children` horizontally using inferred layout constraints.
 pub fn row<Msg>(children: [Node<Msg>]) -> Node<Msg> {
     let spec = layout.Layout { direction: layout.Direction.Horizontal }
     return Node.Row(spec, children)
 }
 
+/// Arranges `children` horizontally using an explicit `Layout` specification.
 pub fn row_with<Msg>(spec: layout.Layout, children: [Node<Msg>]) -> Node<Msg> {
     let mut l = spec
     l.direction = layout.Direction.Horizontal
     return Node.Row(l, children)
 }
 
+/// Creates a selectable `List` widget node.
 pub fn list<Msg>(items: [ListItem], state: ListState, highlight_style: style.Style = style.Style {}) -> Node<Msg> {
     return Node.List(items, state, highlight_style)
 }
 
+/// Creates a selectable `Table` widget node.
 pub fn table<Msg>(columns: [TableColumn], rows: [TableRow], state: TableState, highlight_style: style.Style = style.Style {}) -> Node<Msg> {
     return Node.Table(columns, rows, state, highlight_style)
 }
 
+/// Creates a single-line `TextInput` widget node.
 pub fn text_input<Msg>(state: TextInputState, s: style.Style = style.Style {}) -> Node<Msg> {
     return Node.TextInput(state, s)
 }
 
+/// Creates a multiline `TextArea` widget node.
+pub fn text_area<Msg>(state: TextAreaState, s: style.Style = style.Style {}) -> Node<Msg> {
+    return Node.TextArea(state, s)
+}
+
+/// Creates a clickable `Button` widget emitting `on_press` on left click.
 pub fn button<Msg>(label: str, on_press: Msg, focused: bool = false, s: style.Style = style.Style {}) -> Node<Msg> {
     return Node.Button(label, on_press, s, focused)
 }
 
+/// Creates a toggleable `Checkbox` widget emitting `on_toggle` on left click.
 pub fn checkbox<Msg>(label: str, checked: bool, on_toggle: Msg, s: style.Style = style.Style {}) -> Node<Msg> {
     return Node.Checkbox(label, checked, on_toggle, s)
 }
 
+/// Creates a horizontal `Gauge` progress bar node.
 pub fn gauge<Msg>(spec: Gauge) -> Node<Msg> {
     return Node.Gauge(spec)
 }
 
+/// Creates a `Tabs` bar node with optional click messages for each tab.
 pub fn tabs<Msg>(spec: Tabs, tab_msgs: [Msg] = []) -> Node<Msg> {
     return Node.Tabs(spec, tab_msgs)
 }
 
+/// Wraps `child` in a centered `Modal` overlay that blocks background focus hits.
 pub fn modal<Msg>(spec: Modal, child: Node<Msg>) -> Node<Msg> {
     return Node.Modal(spec, [child])
 }
@@ -241,6 +377,7 @@ fn find_focus_idx(ids: [FocusId], target: str) -> i64? {
     return none
 }
 
+/// Advances focus to the next `FocusId` in `order` (wrapping around).
 pub fn focus_next(order: FocusOrder) -> FocusOrder {
     if order.ids.is_empty() {
         return FocusOrder { ids: [], active: none }
@@ -255,6 +392,7 @@ pub fn focus_next(order: FocusOrder) -> FocusOrder {
     return FocusOrder { ids: order.ids, active: Some(order.ids[next_idx]) }
 }
 
+/// Moves focus to the previous `FocusId` in `order` (wrapping around).
 pub fn focus_prev(order: FocusOrder) -> FocusOrder {
     if order.ids.is_empty() {
         return FocusOrder { ids: [], active: none }
@@ -269,6 +407,7 @@ pub fn focus_prev(order: FocusOrder) -> FocusOrder {
     return FocusOrder { ids: order.ids, active: Some(order.ids[prev_idx]) }
 }
 
+/// Sets active focus to `id` if it exists in `order.ids`.
 pub fn focus_set(order: FocusOrder, id: FocusId) -> FocusOrder {
     match find_focus_idx(order.ids, id.id) {
         Some(idx) => return FocusOrder { ids: order.ids, active: Some(order.ids[idx]) }
@@ -276,6 +415,43 @@ pub fn focus_set(order: FocusOrder, id: FocusId) -> FocusOrder {
     }
 }
 
+/// Restricts `order` to `allowed_ids` (for scoping Tab navigation inside a modal).
+pub fn focus_scope(order: FocusOrder, allowed_ids: [FocusId]) -> FocusOrder {
+    if allowed_ids.is_empty() {
+        return FocusOrder { ids: [], active: none }
+    }
+    let scoped_ids = if order.ids.is_empty() {
+        allowed_ids
+    } else {
+        let mut filtered: [FocusId] = []
+        for aid in allowed_ids {
+            match find_focus_idx(order.ids, aid.id) {
+                Some(_) => filtered.push(aid)
+                none => filtered.push(aid)
+            }
+        }
+        filtered
+    }
+    let next_active = match order.active {
+        Some(cur) => match find_focus_idx(scoped_ids, cur.id) {
+            Some(idx) => Some(scoped_ids[idx])
+            none => Some(scoped_ids[0])
+        }
+        none => Some(scoped_ids[0])
+    }
+    return FocusOrder { ids: scoped_ids, active: next_active }
+}
+
+/// Returns `true` if `pos` is inside `area` but outside the centered `Modal` dialog.
+pub fn hit_modal_backdrop(area: geometry.Rect, spec: Modal, pos: geometry.Position) -> bool {
+    if not geometry.rect_contains(area, pos) {
+        return false
+    }
+    let dialog = layout.center(area, spec.width, spec.height)
+    return not geometry.rect_contains(dialog, pos)
+}
+
+/// Returns the topmost `FocusId` whose `HitRegion` contains `pos`.
 pub fn hit_test(hits: [HitRegion], pos: geometry.Position) -> FocusId? {
     let mut i = hits.len - 1
     while i >= 0 {
@@ -287,6 +463,7 @@ pub fn hit_test(hits: [HitRegion], pos: geometry.Position) -> FocusId? {
     return none
 }
 
+/// Selects the next item in a `ListState`, wrapping around.
 pub fn list_select_next(state: ListState, item_count: i64) -> ListState
     requires item_count >= 0
 {
@@ -304,6 +481,7 @@ pub fn list_select_next(state: ListState, item_count: i64) -> ListState
     return ListState { selected: Some(next), scroll_offset: scroll }
 }
 
+/// Selects the previous item in a `ListState`, wrapping around.
 pub fn list_select_prev(state: ListState, item_count: i64) -> ListState
     requires item_count >= 0
 {
@@ -324,6 +502,7 @@ pub fn list_select_prev(state: ListState, item_count: i64) -> ListState
     return ListState { selected: Some(prev), scroll_offset: scroll }
 }
 
+/// Selects the next row in a `TableState`, wrapping around.
 pub fn table_select_next(state: TableState, row_count: i64) -> TableState
     requires row_count >= 0
 {
@@ -341,6 +520,7 @@ pub fn table_select_next(state: TableState, row_count: i64) -> TableState
     return TableState { selected_row: Some(next), scroll_offset: scroll }
 }
 
+/// Selects the previous row in a `TableState`, wrapping around.
 pub fn table_select_prev(state: TableState, row_count: i64) -> TableState
     requires row_count >= 0
 {
@@ -361,6 +541,117 @@ pub fn table_select_prev(state: TableState, row_count: i64) -> TableState
     return TableState { selected_row: Some(prev), scroll_offset: scroll }
 }
 
+/// Clamps `ListState.selected` and `scroll_offset` to `[0, item_count - 1]`.
+pub fn list_clamp_selection(state: ListState, item_count: i64) -> ListState
+    requires item_count >= 0
+{
+    if item_count == 0 {
+        return ListState { selected: none, scroll_offset: 0 }
+    }
+    let sel = match state.selected {
+        Some(idx) => Some(idx.min(item_count - 1).max(0))
+        none => none
+    }
+    let scroll = state.scroll_offset.min(item_count - 1).max(0)
+    return ListState { selected: sel, scroll_offset: scroll }
+}
+
+/// Clamps `TableState.selected_row` and `scroll_offset` to `[0, row_count - 1]`.
+pub fn table_clamp_selection(state: TableState, row_count: i64) -> TableState
+    requires row_count >= 0
+{
+    if row_count == 0 {
+        return TableState { selected_row: none, scroll_offset: 0 }
+    }
+    let sel = match state.selected_row {
+        Some(idx) => Some(idx.min(row_count - 1).max(0))
+        none => none
+    }
+    let scroll = state.scroll_offset.min(row_count - 1).max(0)
+    return TableState { selected_row: sel, scroll_offset: scroll }
+}
+
+/// Scrolls a `ListState` viewport vertically by `delta` items, clamped to bounds.
+pub fn list_scroll_by(state: ListState, item_count: i64, delta: i64) -> ListState
+    requires item_count >= 0
+{
+    if item_count == 0 {
+        return ListState { selected: none, scroll_offset: 0 }
+    }
+    let next_scroll = (state.scroll_offset + delta).min(item_count - 1).max(0)
+    return ListState { selected: state.selected, scroll_offset: next_scroll }
+}
+
+/// Scrolls a `TableState` viewport vertically by `delta` rows, clamped to bounds.
+pub fn table_scroll_by(state: TableState, row_count: i64, delta: i64) -> TableState
+    requires row_count >= 0
+{
+    if row_count == 0 {
+        return TableState { selected_row: none, scroll_offset: 0 }
+    }
+    let next_scroll = (state.scroll_offset + delta).min(row_count - 1).max(0)
+    return TableState { selected_row: state.selected_row, scroll_offset: next_scroll }
+}
+
+/// Maps a screen coordinate `pos` inside a `List` area to its zero-based item index.
+pub fn hit_list_index(area: geometry.Rect, state: ListState, item_count: i64, pos: geometry.Position) -> i64?
+    requires item_count >= 0
+{
+    if item_count == 0 or not geometry.rect_contains(area, pos) {
+        return none
+    }
+    let mut offset = state.scroll_offset
+    match state.selected {
+        Some(sel) => {
+            if sel < offset {
+                offset = sel
+            } else if sel >= offset + area.height {
+                offset = sel - area.height + 1
+            }
+        }
+        none => {}
+    }
+    let idx = offset + (pos.row - area.y)
+    if idx >= 0 and idx < item_count {
+        return Some(idx)
+    }
+    return none
+}
+
+/// Maps a screen coordinate `pos` inside a `Table` area to its zero-based data row index.
+pub fn hit_table_row(area: geometry.Rect, state: TableState, row_count: i64, pos: geometry.Position) -> i64?
+    requires row_count >= 0
+{
+    if row_count == 0 or not geometry.rect_contains(area, pos) or area.height < 2 {
+        return none
+    }
+    let data_start_y = if area.height >= 3 {
+        area.y + 2
+    } else {
+        area.y + 1
+    }
+    let data_height = area.y + area.height - data_start_y
+    if data_height <= 0 or pos.row < data_start_y {
+        return none
+    }
+    let mut offset = state.scroll_offset
+    match state.selected_row {
+        Some(sel) => {
+            if sel < offset {
+                offset = sel
+            } else if sel >= offset + data_height {
+                offset = sel - data_height + 1
+            }
+        }
+        none => {}
+    }
+    let idx = offset + (pos.row - data_start_y)
+    if idx >= 0 and idx < row_count {
+        return Some(idx)
+    }
+    return none
+}
+
 fn clamp_char_pos(chars: [str], pos: i64) -> i64 {
     if pos < 0 {
         return 0
@@ -369,6 +660,132 @@ fn clamp_char_pos(chars: [str], pos: i64) -> i64 {
         return chars.len
     }
     return pos
+}
+
+fn normalize_newlines(text: str) -> str {
+    let chars = text.chars()
+    let mut out: [str] = []
+    let mut i = 0
+    while i < chars.len {
+        let ch = chars[i]
+        if ch == "\r" {
+            out.push("\n")
+            if i + 1 < chars.len and chars[i + 1] == "\n" {
+                i += 1
+            }
+        } else {
+            out.push(ch)
+        }
+        i += 1
+    }
+    return out.join("")
+}
+
+fn is_word_char(ch: str) -> bool {
+    if ch.is_empty() {
+        return false
+    }
+    if (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_" {
+        return true
+    }
+    return ch > "~"
+}
+
+fn find_word_left(chars: [str], cursor: i64) -> i64 {
+    let mut pos = clamp_char_pos(chars, cursor)
+    while pos > 0 and not is_word_char(chars[pos - 1]) {
+        pos -= 1
+    }
+    while pos > 0 and is_word_char(chars[pos - 1]) {
+        pos -= 1
+    }
+    return pos
+}
+
+fn find_word_right(chars: [str], cursor: i64) -> i64 {
+    let mut pos = clamp_char_pos(chars, cursor)
+    while pos < chars.len and not is_word_char(chars[pos]) {
+        pos += 1
+    }
+    while pos < chars.len and is_word_char(chars[pos]) {
+        pos += 1
+    }
+    return pos
+}
+
+fn word_bounds_at(chars: [str], pos: i64) -> (i64, i64) {
+    if chars.is_empty() {
+        return (0, 0)
+    }
+    let clamped = clamp_char_pos(chars, pos)
+    let target = if clamped >= chars.len {
+        chars.len - 1
+    } else {
+        clamped
+    }
+    let want_word = is_word_char(chars[target])
+    let mut lo = target
+    while lo > 0 and is_word_char(chars[lo - 1]) == want_word {
+        lo -= 1
+    }
+    let mut hi = target + 1
+    while hi < chars.len and is_word_char(chars[hi]) == want_word {
+        hi += 1
+    }
+    return (lo, hi)
+}
+
+fn col_to_char_index(chars: [str], start_idx: i64, rel_col: i64) -> i64 {
+    let start = clamp_char_pos(chars, start_idx)
+    if rel_col <= 0 {
+        return start
+    }
+    let mut col = 0
+    let mut idx = start
+    while idx < chars.len {
+        let w = buffer.display_width(chars[idx])
+        if w > 0 and rel_col < col + w {
+            if w == 2 and rel_col >= col + 1 {
+                return idx + 1
+            }
+            return idx
+        }
+        col += w
+        idx += 1
+    }
+    return chars.len
+}
+
+fn text_input_scroll_start(chars: [str], cursor: i64, width: i64) -> i64 {
+    let c = clamp_char_pos(chars, cursor)
+    let mut start_idx = 0
+    let mut cursor_col = buffer.display_width(chars.slice(0, c).join(""))
+    let max_cursor_col = if width > 1 {
+        width - 1
+    } else {
+        0
+    }
+    while cursor_col > max_cursor_col and start_idx < c {
+        cursor_col -= buffer.display_width(chars[start_idx])
+        start_idx += 1
+    }
+    return start_idx
+}
+
+fn with_text_input_selection(state: TextInputState, cursor: i64, anchor: i64?) -> TextInputState {
+    let next_cursor = if cursor < 0 {
+        0
+    } else {
+        cursor
+    }
+    return TextInputState { value: state.value, cursor: next_cursor, placeholder: state.placeholder, focused: state.focused, selection_start: anchor }
+}
+
+fn ensure_selection_anchor(state: TextInputState, chars: [str]) -> i64 {
+    match state.selection_start {
+        Some(sel) => return clamp_char_pos(chars, sel)
+        none => return clamp_char_pos(chars, state.cursor)
+    }
 }
 
 fn remove_selection(state: TextInputState) -> TextInputState {
@@ -387,6 +804,14 @@ fn remove_selection(state: TextInputState) -> TextInputState {
     }
 }
 
+fn has_non_empty_selection(state: TextInputState) -> bool {
+    match state.selection_start {
+        Some(sel) => return sel != state.cursor
+        none => return false
+    }
+}
+
+/// Inserts `text` at the cursor in a `TextInputState`, replacing any active selection.
 pub fn text_input_insert(state: TextInputState, text: str) -> TextInputState {
     let base = remove_selection(state)
     let chars = base.value.chars()
@@ -397,14 +822,10 @@ pub fn text_input_insert(state: TextInputState, text: str) -> TextInputState {
     return TextInputState { value: "{left}{text}{right}", cursor: c + ins_chars.len, placeholder: base.placeholder, focused: base.focused, selection_start: none }
 }
 
+/// Deletes the active selection or the character before the cursor.
 pub fn text_input_backspace(state: TextInputState) -> TextInputState {
-    match state.selection_start {
-        Some(sel) => {
-            if sel != state.cursor {
-                return remove_selection(state)
-            }
-        }
-        none => {}
+    if has_non_empty_selection(state) {
+        return remove_selection(state)
     }
     let chars = state.value.chars()
     let c = clamp_char_pos(chars, state.cursor)
@@ -416,14 +837,10 @@ pub fn text_input_backspace(state: TextInputState) -> TextInputState {
     return TextInputState { value: "{left}{right}", cursor: c - 1, placeholder: state.placeholder, focused: state.focused, selection_start: none }
 }
 
+/// Deletes the active selection or the character at the cursor.
 pub fn text_input_delete(state: TextInputState) -> TextInputState {
-    match state.selection_start {
-        Some(sel) => {
-            if sel != state.cursor {
-                return remove_selection(state)
-            }
-        }
-        none => {}
+    if has_non_empty_selection(state) {
+        return remove_selection(state)
     }
     let chars = state.value.chars()
     let c = clamp_char_pos(chars, state.cursor)
@@ -435,6 +852,39 @@ pub fn text_input_delete(state: TextInputState) -> TextInputState {
     return TextInputState { value: "{left}{right}", cursor: c, placeholder: state.placeholder, focused: state.focused, selection_start: none }
 }
 
+/// Deletes the active selection or the word immediately left of the cursor.
+pub fn text_input_delete_word_left(state: TextInputState) -> TextInputState {
+    if has_non_empty_selection(state) {
+        return remove_selection(state)
+    }
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let lo = find_word_left(chars, c)
+    if lo == c {
+        return with_text_input_selection(state, c, none)
+    }
+    let left = chars.slice(0, lo).join("")
+    let right = chars.slice(c, chars.len).join("")
+    return TextInputState { value: "{left}{right}", cursor: lo, placeholder: state.placeholder, focused: state.focused, selection_start: none }
+}
+
+/// Deletes the active selection or the word immediately right of the cursor.
+pub fn text_input_delete_word_right(state: TextInputState) -> TextInputState {
+    if has_non_empty_selection(state) {
+        return remove_selection(state)
+    }
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let hi = find_word_right(chars, c)
+    if hi == c {
+        return with_text_input_selection(state, c, none)
+    }
+    let left = chars.slice(0, c).join("")
+    let right = chars.slice(hi, chars.len).join("")
+    return TextInputState { value: "{left}{right}", cursor: c, placeholder: state.placeholder, focused: state.focused, selection_start: none }
+}
+
+/// Moves the `TextInput` cursor left by one character and clears selection.
 pub fn text_input_move_left(state: TextInputState) -> TextInputState {
     let chars = state.value.chars()
     let c = clamp_char_pos(chars, state.cursor)
@@ -443,9 +893,10 @@ pub fn text_input_move_left(state: TextInputState) -> TextInputState {
     } else {
         0
     }
-    return TextInputState { value: state.value, cursor: next, placeholder: state.placeholder, focused: state.focused, selection_start: none }
+    return with_text_input_selection(state, next, none)
 }
 
+/// Moves the `TextInput` cursor right by one character and clears selection.
 pub fn text_input_move_right(state: TextInputState) -> TextInputState {
     let chars = state.value.chars()
     let c = clamp_char_pos(chars, state.cursor)
@@ -454,9 +905,163 @@ pub fn text_input_move_right(state: TextInputState) -> TextInputState {
     } else {
         chars.len
     }
-    return TextInputState { value: state.value, cursor: next, placeholder: state.placeholder, focused: state.focused, selection_start: none }
+    return with_text_input_selection(state, next, none)
 }
 
+/// Moves the `TextInput` cursor to the start of the text and clears selection.
+pub fn text_input_move_home(state: TextInputState) -> TextInputState {
+    return with_text_input_selection(state, 0, none)
+}
+
+/// Moves the `TextInput` cursor to the end of the text and clears selection.
+pub fn text_input_move_end(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    return with_text_input_selection(state, chars.len, none)
+}
+
+/// Moves the `TextInput` cursor left by one word boundary and clears selection.
+pub fn text_input_move_word_left(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let next = find_word_left(chars, state.cursor)
+    return with_text_input_selection(state, next, none)
+}
+
+/// Moves the `TextInput` cursor right by one word boundary and clears selection.
+pub fn text_input_move_word_right(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let next = find_word_right(chars, state.cursor)
+    return with_text_input_selection(state, next, none)
+}
+
+/// Extends the `TextInput` selection left by one character.
+pub fn text_input_select_left(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let anchor = ensure_selection_anchor(state, chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let next = if c > 0 {
+        c - 1
+    } else {
+        0
+    }
+    return with_text_input_selection(state, next, Some(anchor))
+}
+
+/// Extends the `TextInput` selection right by one character.
+pub fn text_input_select_right(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let anchor = ensure_selection_anchor(state, chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let next = if c < chars.len {
+        c + 1
+    } else {
+        chars.len
+    }
+    return with_text_input_selection(state, next, Some(anchor))
+}
+
+/// Extends the `TextInput` selection left by one word boundary.
+pub fn text_input_select_word_left(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let anchor = ensure_selection_anchor(state, chars)
+    let next = find_word_left(chars, state.cursor)
+    return with_text_input_selection(state, next, Some(anchor))
+}
+
+/// Extends the `TextInput` selection right by one word boundary.
+pub fn text_input_select_word_right(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let anchor = ensure_selection_anchor(state, chars)
+    let next = find_word_right(chars, state.cursor)
+    return with_text_input_selection(state, next, Some(anchor))
+}
+
+/// Extends the `TextInput` selection to the start of the text.
+pub fn text_input_select_home(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let anchor = ensure_selection_anchor(state, chars)
+    return with_text_input_selection(state, 0, Some(anchor))
+}
+
+/// Extends the `TextInput` selection to the end of the text.
+pub fn text_input_select_end(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    let anchor = ensure_selection_anchor(state, chars)
+    return with_text_input_selection(state, chars.len, Some(anchor))
+}
+
+/// Selects the entire contents of a `TextInputState`.
+pub fn text_input_select_all(state: TextInputState) -> TextInputState {
+    let chars = state.value.chars()
+    if chars.is_empty() {
+        return with_text_input_selection(state, 0, none)
+    }
+    return with_text_input_selection(state, chars.len, Some(0))
+}
+
+/// Clears any active selection without moving the `TextInput` cursor.
+pub fn text_input_clear_selection(state: TextInputState) -> TextInputState {
+    return with_text_input_selection(state, state.cursor, none)
+}
+
+/// Moves the `TextInput` cursor to `pos`, optionally extending the selection.
+pub fn text_input_set_cursor(state: TextInputState, pos: i64, extend_selection: bool) -> TextInputState {
+    let chars = state.value.chars()
+    let next = clamp_char_pos(chars, pos)
+    if extend_selection {
+        let anchor = ensure_selection_anchor(state, chars)
+        return with_text_input_selection(state, next, Some(anchor))
+    }
+    return with_text_input_selection(state, next, none)
+}
+
+/// Selects the word surrounding character index `pos` in a `TextInputState`.
+pub fn text_input_select_word_at(state: TextInputState, pos: i64) -> TextInputState {
+    let chars = state.value.chars()
+    if chars.is_empty() {
+        return with_text_input_selection(state, 0, none)
+    }
+    let (lo, hi) = word_bounds_at(chars, pos)
+    return with_text_input_selection(state, hi, Some(lo))
+}
+
+/// Maps a screen coordinate `pos` inside a `TextInput` area to a UTF-8 character index.
+pub fn text_input_pos_to_cursor(state: TextInputState, area: geometry.Rect, pos: geometry.Position) -> i64? {
+    if geometry.rect_is_empty(area) {
+        return none
+    }
+    if pos.row != area.y or pos.col < area.x or pos.col >= area.x + area.width {
+        return none
+    }
+    let chars = state.value.chars()
+    let start_idx = text_input_scroll_start(chars, state.cursor, area.width)
+    let rel_col = pos.col - area.x
+    return Some(col_to_char_index(chars, start_idx, rel_col))
+}
+
+/// Updates a `TextInputState` from a click, drag, double-click, or triple-click mouse event.
+pub fn text_input_handle_mouse(state: TextInputState, area: geometry.Rect, mouse: event.MouseEvent) -> TextInputState {
+    match mouse.kind {
+        event.MouseEventKind.Down(event.MouseButton.Left) => match text_input_pos_to_cursor(state, area, mouse.position) {
+            Some(idx) => {
+                if mouse.click_count >= 3 {
+                    return text_input_select_all(state)
+                }
+                if mouse.click_count == 2 {
+                    return text_input_select_word_at(state, idx)
+                }
+                return text_input_set_cursor(state, idx, mouse.modifiers.shift)
+            }
+            none => return state
+        }
+        event.MouseEventKind.Drag(event.MouseButton.Left) => match text_input_pos_to_cursor(state, area, mouse.position) {
+            Some(idx) => return text_input_set_cursor(state, idx, true)
+            none => return state
+        }
+        _ => return state
+    }
+}
+
+/// Returns the currently selected substring in `state`, or `none` if empty.
 pub fn text_input_selected_text(state: TextInputState) -> str? {
     let raw_sel = state.selection_start?
     let chars = state.value.chars()
@@ -468,6 +1073,968 @@ pub fn text_input_selected_text(state: TextInputState) -> str? {
     let lo = c.min(s)
     let hi = c.max(s)
     return Some(chars.slice(lo, hi).join(""))
+}
+
+/// Removes and returns the currently selected substring from a `TextInputState`.
+pub fn text_input_cut(state: TextInputState) -> (TextInputState, str?) {
+    match text_input_selected_text(state) {
+        Some(selected) => return (remove_selection(state), Some(selected))
+        none => return (state, none)
+    }
+}
+
+/// Applies a keyboard event to a `TextInputState` (movement, selection, editing, Ctrl+A, Esc).
+pub fn text_input_handle_key(state: TextInputState, key: event.KeyEvent) -> TextInputState {
+    let shift = key.modifiers.shift
+    let ctrl = key.modifiers.ctrl
+    let alt = key.modifiers.alt
+    let meta = key.modifiers.meta
+    match key.code {
+        event.KeyCode.Left => {
+            if ctrl and shift {
+                return text_input_select_word_left(state)
+            }
+            if ctrl {
+                return text_input_move_word_left(state)
+            }
+            if shift {
+                return text_input_select_left(state)
+            }
+            return text_input_move_left(state)
+        }
+        event.KeyCode.Right => {
+            if ctrl and shift {
+                return text_input_select_word_right(state)
+            }
+            if ctrl {
+                return text_input_move_word_right(state)
+            }
+            if shift {
+                return text_input_select_right(state)
+            }
+            return text_input_move_right(state)
+        }
+        event.KeyCode.Home => {
+            if shift {
+                return text_input_select_home(state)
+            }
+            return text_input_move_home(state)
+        }
+        event.KeyCode.End => {
+            if shift {
+                return text_input_select_end(state)
+            }
+            return text_input_move_end(state)
+        }
+        event.KeyCode.Backspace => {
+            if ctrl {
+                return text_input_delete_word_left(state)
+            }
+            return text_input_backspace(state)
+        }
+        event.KeyCode.Delete => {
+            if ctrl {
+                return text_input_delete_word_right(state)
+            }
+            return text_input_delete(state)
+        }
+        event.KeyCode.Esc => return text_input_clear_selection(state)
+        event.KeyCode.Char(ch) => {
+            if ctrl and not alt and not meta and (ch == "a" or ch == "A") {
+                return text_input_select_all(state)
+            }
+            if not ctrl and not alt and not meta {
+                return text_input_insert(state, ch)
+            }
+            return state
+        }
+        _ => return state
+    }
+}
+
+// ---------- TextArea helpers & API ----------
+struct VisualLine {
+    logical_line: i64
+    is_first: bool
+    start_char: i64
+    end_char: i64
+}
+
+struct VisualLayout {
+    lines: [VisualLine]
+    logical_count: i64
+}
+
+struct TextAreaViewport {
+    gutter_w: i64
+    text_w: i64
+    logical_lines: i64
+    vlines: [VisualLine]
+    cursor_vrow: i64
+    cursor_col: i64
+    scroll_row: i64
+    scroll_col: i64
+}
+
+fn count_digits(n: i64) -> i64 {
+    let mut v = if n < 0 {
+        -n
+    } else {
+        n
+    }
+    let mut d = 1
+    while v >= 10 {
+        v /= 10
+        d += 1
+    }
+    return d
+}
+
+fn pad_left_spaces(s: str, width: i64) -> str {
+    let mut out = s
+    while out.len < width {
+        out = " {out}"
+    }
+    return out
+}
+
+fn text_area_gutter_width(show_line_numbers: bool, logical_lines: i64, area_width: i64) -> i64 {
+    if not show_line_numbers {
+        return 0
+    }
+    let digits = count_digits(if logical_lines > 0 {
+        logical_lines
+    } else {
+        1
+    })
+    let gw = digits + 1
+    if gw >= area_width {
+        return 0
+    }
+    return gw
+}
+
+fn logical_line_ranges(chars: [str]) -> [(i64, i64)] {
+    let mut out: [(i64, i64)] = []
+    let mut start = 0
+    let mut i = 0
+    while i < chars.len {
+        if chars[i] == "\n" {
+            out.push((start, i))
+            start = i + 1
+        }
+        i += 1
+    }
+    out.push((start, chars.len))
+    return out
+}
+
+fn wrap_range_by_char(chars: [str], logical_line: i64, start: i64, end: i64, max_w: i64) -> [VisualLine] {
+    if start >= end or max_w <= 0 {
+        return [VisualLine { logical_line: logical_line, is_first: true, start_char: start, end_char: end }]
+    }
+    let mut out: [VisualLine] = []
+    let mut seg_start = start
+    let mut seg_w = 0
+    let mut first = true
+    let mut i = start
+    while i < end {
+        let cw = buffer.display_width(chars[i])
+        if cw > 0 and seg_w > 0 and seg_w + cw > max_w {
+            out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: seg_start, end_char: i })
+            first = false
+            seg_start = i
+            seg_w = 0
+        }
+        seg_w += cw
+        i += 1
+    }
+    out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: seg_start, end_char: end })
+    return out
+}
+
+fn wrap_range_by_word(chars: [str], logical_line: i64, start: i64, end: i64, max_w: i64) -> [VisualLine] {
+    if start >= end or max_w <= 0 {
+        return [VisualLine { logical_line: logical_line, is_first: true, start_char: start, end_char: end }]
+    }
+    let mut out: [VisualLine] = []
+    let mut seg_start = start
+    let mut seg_w = 0
+    let mut first = true
+    let mut i = start
+
+    while i < end {
+        let is_sp = chars[i] == " "
+        let mut tok_end = i
+        let mut tok_w = 0
+        while tok_end < end and (chars[tok_end] == " ") == is_sp {
+            tok_w += buffer.display_width(chars[tok_end])
+            tok_end += 1
+        }
+        if is_sp {
+            if seg_w + tok_w <= max_w {
+                seg_w += tok_w
+            } else {
+                if seg_start < i {
+                    out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: seg_start, end_char: i })
+                    first = false
+                }
+                seg_start = tok_end
+                seg_w = 0
+            }
+        } else if seg_w == 0 {
+            if tok_w <= max_w {
+                seg_w = tok_w
+            } else {
+                let mut wi = i
+                let mut cur_s = i
+                let mut cur_w = 0
+                while wi < tok_end {
+                    let cw = buffer.display_width(chars[wi])
+                    if cw > 0 and cur_w > 0 and cur_w + cw > max_w {
+                        out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: cur_s, end_char: wi })
+                        first = false
+                        cur_s = wi
+                        cur_w = 0
+                    }
+                    cur_w += cw
+                    wi += 1
+                }
+                seg_start = cur_s
+                seg_w = cur_w
+            }
+        } else if seg_w + tok_w <= max_w {
+            seg_w += tok_w
+        } else {
+            out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: seg_start, end_char: i })
+            first = false
+            if tok_w <= max_w {
+                seg_start = i
+                seg_w = tok_w
+            } else {
+                let mut wi = i
+                let mut cur_s = i
+                let mut cur_w = 0
+                while wi < tok_end {
+                    let cw = buffer.display_width(chars[wi])
+                    if cw > 0 and cur_w > 0 and cur_w + cw > max_w {
+                        out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: cur_s, end_char: wi })
+                        first = false
+                        cur_s = wi
+                        cur_w = 0
+                    }
+                    cur_w += cw
+                    wi += 1
+                }
+                seg_start = cur_s
+                seg_w = cur_w
+            }
+        }
+        i = tok_end
+    }
+    if seg_start <= end {
+        out.push(VisualLine { logical_line: logical_line, is_first: first, start_char: seg_start, end_char: end })
+    }
+    return out
+}
+
+fn build_visual_lines(chars: [str], text_width: i64, wrap: WrapMode) -> VisualLayout {
+    let ranges = logical_line_ranges(chars)
+    let mut out: [VisualLine] = []
+    let mut li = 0
+    while li < ranges.len {
+        let (ls, le) = ranges[li]
+        let segs = match wrap {
+            WrapMode.NoWrap => [VisualLine { logical_line: li, is_first: true, start_char: ls, end_char: le }]
+            WrapMode.Char => wrap_range_by_char(chars, li, ls, le, text_width)
+            WrapMode.Word => wrap_range_by_word(chars, li, ls, le, text_width)
+        }
+        for s in segs {
+            out.push(s)
+        }
+        li += 1
+    }
+    if out.is_empty() {
+        out.push(VisualLine { logical_line: 0, is_first: true, start_char: 0, end_char: 0 })
+    }
+    return VisualLayout { lines: out, logical_count: ranges.len }
+}
+
+fn find_cursor_visual_pos(vlines: [VisualLine], chars: [str], cursor: i64) -> (i64, i64) {
+    let c = clamp_char_pos(chars, cursor)
+    let mut best = vlines.len - 1
+    let mut i = 0
+    while i < vlines.len {
+        let vl = vlines[i]
+        if c >= vl.start_char and c <= vl.end_char {
+            // If cursor sits right at a soft-wrap boundary, prefer the continuation line start.
+            if c == vl.end_char and i + 1 < vlines.len and vlines[i + 1].logical_line == vl.logical_line and vlines[i + 1].start_char == c {
+                best = i + 1
+            } else {
+                best = i
+            }
+            i = vlines.len
+        } else if c < vl.start_char {
+            best = i
+            i = vlines.len
+        }
+        i += 1
+    }
+    if best < 0 {
+        return (0, 0)
+    }
+    let chosen = vlines[best]
+    let seg_end = c.min(chosen.end_char).max(chosen.start_char)
+    let col = buffer.display_width(chars.slice(chosen.start_char, seg_end).join(""))
+    return (best, col)
+}
+
+fn is_no_wrap(wrap: WrapMode) -> bool {
+    match wrap {
+        WrapMode.NoWrap => return true
+        _ => return false
+    }
+}
+
+fn compute_text_area_viewport(state: TextAreaState, chars: [str], area: geometry.Rect) -> TextAreaViewport {
+    let raw_layout = build_visual_lines(chars, 0, WrapMode.NoWrap)
+    let gw = text_area_gutter_width(state.show_line_numbers, raw_layout.logical_count, area.width)
+    let text_w = (area.width - gw).max(1)
+    let vl_layout = build_visual_lines(chars, text_w, state.wrap)
+    let vlines = vl_layout.lines
+    let lcount = vl_layout.logical_count
+    let (cvrow, ccol) = find_cursor_visual_pos(vlines, chars, state.cursor)
+
+    let max_scroll_row = (vlines.len - area.height).max(0)
+    let mut sr = state.scroll_row.min(max_scroll_row).max(0)
+    if cvrow < sr {
+        sr = cvrow
+    } else if area.height > 0 and cvrow >= sr + area.height {
+        sr = cvrow - area.height + 1
+    }
+
+    let mut sc = if is_no_wrap(state.wrap) {
+        state.scroll_col.max(0)
+    } else {
+        0
+    }
+    if is_no_wrap(state.wrap) {
+        let max_cur_col = if text_w > 1 {
+            text_w - 1
+        } else {
+            0
+        }
+        if ccol < sc {
+            sc = ccol
+        } else if ccol > sc + max_cur_col {
+            sc = ccol - max_cur_col
+        }
+    }
+
+    return TextAreaViewport { gutter_w: gw, text_w: text_w, logical_lines: lcount, vlines: vlines, cursor_vrow: cvrow, cursor_col: ccol, scroll_row: sr, scroll_col: sc }
+}
+
+fn ta_with(state: TextAreaState, value: str, cursor: i64, anchor: i64?, desired: i64?) -> TextAreaState {
+    let nc = if cursor < 0 {
+        0
+    } else {
+        cursor
+    }
+    return TextAreaState { value: value, cursor: nc, scroll_row: state.scroll_row, scroll_col: state.scroll_col, desired_col: desired, placeholder: state.placeholder, focused: state.focused, selection_start: anchor, show_line_numbers: state.show_line_numbers, wrap: state.wrap }
+}
+
+fn ta_ensure_anchor(state: TextAreaState, chars: [str]) -> i64 {
+    match state.selection_start {
+        Some(sel) => return clamp_char_pos(chars, sel)
+        none => return clamp_char_pos(chars, state.cursor)
+    }
+}
+
+fn ta_has_selection(state: TextAreaState) -> bool {
+    match state.selection_start {
+        Some(sel) => return sel != state.cursor
+        none => return false
+    }
+}
+
+fn ta_remove_selection(state: TextAreaState) -> TextAreaState {
+    match state.selection_start {
+        Some(raw_sel) => {
+            let chars = state.value.chars()
+            let c = clamp_char_pos(chars, state.cursor)
+            let s = clamp_char_pos(chars, raw_sel)
+            let lo = c.min(s)
+            let hi = c.max(s)
+            let left = chars.slice(0, lo).join("")
+            let right = chars.slice(hi, chars.len).join("")
+            return ta_with(state, "{left}{right}", lo, none, none)
+        }
+        none => return state
+    }
+}
+
+fn find_logical_line_idx(ranges: [(i64, i64)], pos: i64) -> i64 {
+    let mut i = 0
+    while i < ranges.len {
+        let (ls, le) = ranges[i]
+        if pos >= ls and pos <= le {
+            return i
+        }
+        i += 1
+    }
+    if ranges.is_empty() {
+        return 0
+    }
+    return ranges.len - 1
+}
+
+/// Inserts `text` (normalizing `\r\n`/`\r` to `\n`) into a `TextAreaState`, replacing selection.
+pub fn text_area_insert(state: TextAreaState, text: str) -> TextAreaState {
+    let norm = normalize_newlines(text)
+    let base = ta_remove_selection(state)
+    let chars = base.value.chars()
+    let c = clamp_char_pos(chars, base.cursor)
+    let ins_chars = norm.chars()
+    let left = chars.slice(0, c).join("")
+    let right = chars.slice(c, chars.len).join("")
+    return ta_with(base, "{left}{norm}{right}", c + ins_chars.len, none, none)
+}
+
+/// Inserts a newline (`"\n"`) at the cursor in a `TextAreaState`.
+pub fn text_area_newline(state: TextAreaState) -> TextAreaState {
+    return text_area_insert(state, "\n")
+}
+
+/// Deletes the active selection or the character before the cursor in a `TextAreaState`.
+pub fn text_area_backspace(state: TextAreaState) -> TextAreaState {
+    if ta_has_selection(state) {
+        return ta_remove_selection(state)
+    }
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    if c == 0 {
+        return ta_with(state, state.value, 0, none, none)
+    }
+    let left = chars.slice(0, c - 1).join("")
+    let right = chars.slice(c, chars.len).join("")
+    return ta_with(state, "{left}{right}", c - 1, none, none)
+}
+
+/// Deletes the active selection or the character at the cursor in a `TextAreaState`.
+pub fn text_area_delete(state: TextAreaState) -> TextAreaState {
+    if ta_has_selection(state) {
+        return ta_remove_selection(state)
+    }
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    if c >= chars.len {
+        return ta_with(state, state.value, c, none, none)
+    }
+    let left = chars.slice(0, c).join("")
+    let right = chars.slice(c + 1, chars.len).join("")
+    return ta_with(state, "{left}{right}", c, none, none)
+}
+
+/// Deletes the active selection or the word left of the cursor in a `TextAreaState`.
+pub fn text_area_delete_word_left(state: TextAreaState) -> TextAreaState {
+    if ta_has_selection(state) {
+        return ta_remove_selection(state)
+    }
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let lo = find_word_left(chars, c)
+    if lo == c {
+        return ta_with(state, state.value, c, none, none)
+    }
+    let left = chars.slice(0, lo).join("")
+    let right = chars.slice(c, chars.len).join("")
+    return ta_with(state, "{left}{right}", lo, none, none)
+}
+
+/// Deletes the active selection or the word right of the cursor in a `TextAreaState`.
+pub fn text_area_delete_word_right(state: TextAreaState) -> TextAreaState {
+    if ta_has_selection(state) {
+        return ta_remove_selection(state)
+    }
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let hi = find_word_right(chars, c)
+    if hi == c {
+        return ta_with(state, state.value, c, none, none)
+    }
+    let left = chars.slice(0, c).join("")
+    let right = chars.slice(hi, chars.len).join("")
+    return ta_with(state, "{left}{right}", c, none, none)
+}
+
+/// Returns the currently selected substring in a `TextAreaState`, or `none` if empty.
+pub fn text_area_selected_text(state: TextAreaState) -> str? {
+    let raw_sel = state.selection_start?
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let s = clamp_char_pos(chars, raw_sel)
+    if c == s {
+        return none
+    }
+    let lo = c.min(s)
+    let hi = c.max(s)
+    return Some(chars.slice(lo, hi).join(""))
+}
+
+/// Removes and returns the currently selected substring from a `TextAreaState`.
+pub fn text_area_cut(state: TextAreaState) -> (TextAreaState, str?) {
+    match text_area_selected_text(state) {
+        Some(selected) => return (ta_remove_selection(state), Some(selected))
+        none => return (state, none)
+    }
+}
+
+fn ta_move_vertical(state: TextAreaState, delta_lines: i64, extend: bool) -> TextAreaState {
+    let chars = state.value.chars()
+    let ranges = logical_line_ranges(chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let li = find_logical_line_idx(ranges, c)
+    let (ls, _) = ranges[li]
+    let cur_col = buffer.display_width(chars.slice(ls, c).join(""))
+    let target_col = match state.desired_col {
+        Some(dc) => dc
+        none => cur_col
+    }
+    let next_li = (li + delta_lines).min(ranges.len - 1).max(0)
+    let (nls, nle) = ranges[next_li]
+    let next_slice = chars.slice(nls, nle)
+    let next_pos = nls + col_to_char_index(next_slice, 0, target_col)
+    let anchor = if extend {
+        Some(ta_ensure_anchor(state, chars))
+    } else {
+        none
+    }
+    return ta_with(state, state.value, next_pos, anchor, Some(target_col))
+}
+
+/// Moves the `TextArea` cursor left by one character and clears selection.
+pub fn text_area_move_left(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let next = if c > 0 {
+        c - 1
+    } else {
+        0
+    }
+    return ta_with(state, state.value, next, none, none)
+}
+
+/// Moves the `TextArea` cursor right by one character and clears selection.
+pub fn text_area_move_right(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let c = clamp_char_pos(chars, state.cursor)
+    let next = if c < chars.len {
+        c + 1
+    } else {
+        chars.len
+    }
+    return ta_with(state, state.value, next, none, none)
+}
+
+/// Moves the `TextArea` cursor up one logical line, preserving desired display column.
+pub fn text_area_move_up(state: TextAreaState) -> TextAreaState {
+    return ta_move_vertical(state, -1, false)
+}
+
+/// Moves the `TextArea` cursor down one logical line, preserving desired display column.
+pub fn text_area_move_down(state: TextAreaState) -> TextAreaState {
+    return ta_move_vertical(state, 1, false)
+}
+
+/// Moves the `TextArea` cursor up by `viewport_height` logical lines.
+pub fn text_area_move_page_up(state: TextAreaState, viewport_height: i64) -> TextAreaState {
+    let step = if viewport_height > 0 {
+        viewport_height
+    } else {
+        1
+    }
+    return ta_move_vertical(state, -step, false)
+}
+
+/// Moves the `TextArea` cursor down by `viewport_height` logical lines.
+pub fn text_area_move_page_down(state: TextAreaState, viewport_height: i64) -> TextAreaState {
+    let step = if viewport_height > 0 {
+        viewport_height
+    } else {
+        1
+    }
+    return ta_move_vertical(state, step, false)
+}
+
+/// Moves the `TextArea` cursor to the start of the current logical line.
+pub fn text_area_move_home(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let ranges = logical_line_ranges(chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let (ls, _) = ranges[find_logical_line_idx(ranges, c)]
+    return ta_with(state, state.value, ls, none, none)
+}
+
+/// Moves the `TextArea` cursor to the end of the current logical line.
+pub fn text_area_move_end(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let ranges = logical_line_ranges(chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let (_, le) = ranges[find_logical_line_idx(ranges, c)]
+    return ta_with(state, state.value, le, none, none)
+}
+
+/// Moves the `TextArea` cursor to the beginning of the document.
+pub fn text_area_move_doc_start(state: TextAreaState) -> TextAreaState {
+    return ta_with(state, state.value, 0, none, none)
+}
+
+/// Moves the `TextArea` cursor to the end of the document.
+pub fn text_area_move_doc_end(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    return ta_with(state, state.value, chars.len, none, none)
+}
+
+/// Moves the `TextArea` cursor left by one word boundary.
+pub fn text_area_move_word_left(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let next = find_word_left(chars, state.cursor)
+    return ta_with(state, state.value, next, none, none)
+}
+
+/// Moves the `TextArea` cursor right by one word boundary.
+pub fn text_area_move_word_right(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let next = find_word_right(chars, state.cursor)
+    return ta_with(state, state.value, next, none, none)
+}
+
+/// Extends the `TextArea` selection left by one character.
+pub fn text_area_select_left(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let next = if c > 0 {
+        c - 1
+    } else {
+        0
+    }
+    return ta_with(state, state.value, next, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection right by one character.
+pub fn text_area_select_right(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let next = if c < chars.len {
+        c + 1
+    } else {
+        chars.len
+    }
+    return ta_with(state, state.value, next, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection up by one logical line.
+pub fn text_area_select_up(state: TextAreaState) -> TextAreaState {
+    return ta_move_vertical(state, -1, true)
+}
+
+/// Extends the `TextArea` selection down by one logical line.
+pub fn text_area_select_down(state: TextAreaState) -> TextAreaState {
+    return ta_move_vertical(state, 1, true)
+}
+
+/// Extends the `TextArea` selection up by `viewport_height` logical lines.
+pub fn text_area_select_page_up(state: TextAreaState, viewport_height: i64) -> TextAreaState {
+    let step = if viewport_height > 0 {
+        viewport_height
+    } else {
+        1
+    }
+    return ta_move_vertical(state, -step, true)
+}
+
+/// Extends the `TextArea` selection down by `viewport_height` logical lines.
+pub fn text_area_select_page_down(state: TextAreaState, viewport_height: i64) -> TextAreaState {
+    let step = if viewport_height > 0 {
+        viewport_height
+    } else {
+        1
+    }
+    return ta_move_vertical(state, step, true)
+}
+
+/// Extends the `TextArea` selection to the start of the current logical line.
+pub fn text_area_select_home(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    let ranges = logical_line_ranges(chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let (ls, _) = ranges[find_logical_line_idx(ranges, c)]
+    return ta_with(state, state.value, ls, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection to the end of the current logical line.
+pub fn text_area_select_end(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    let ranges = logical_line_ranges(chars)
+    let c = clamp_char_pos(chars, state.cursor)
+    let (_, le) = ranges[find_logical_line_idx(ranges, c)]
+    return ta_with(state, state.value, le, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection to the start of the document.
+pub fn text_area_select_doc_start(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    return ta_with(state, state.value, 0, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection to the end of the document.
+pub fn text_area_select_doc_end(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    return ta_with(state, state.value, chars.len, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection left by one word boundary.
+pub fn text_area_select_word_left(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    let next = find_word_left(chars, state.cursor)
+    return ta_with(state, state.value, next, Some(anchor), none)
+}
+
+/// Extends the `TextArea` selection right by one word boundary.
+pub fn text_area_select_word_right(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    let anchor = ta_ensure_anchor(state, chars)
+    let next = find_word_right(chars, state.cursor)
+    return ta_with(state, state.value, next, Some(anchor), none)
+}
+
+/// Selects the entire document in a `TextAreaState`.
+pub fn text_area_select_all(state: TextAreaState) -> TextAreaState {
+    let chars = state.value.chars()
+    if chars.is_empty() {
+        return ta_with(state, state.value, 0, none, none)
+    }
+    return ta_with(state, state.value, chars.len, Some(0), none)
+}
+
+/// Clears any active selection without moving the `TextArea` cursor.
+pub fn text_area_clear_selection(state: TextAreaState) -> TextAreaState {
+    return ta_with(state, state.value, state.cursor, none, state.desired_col)
+}
+
+/// Moves the `TextArea` cursor to `pos`, optionally extending the selection.
+pub fn text_area_set_cursor(state: TextAreaState, pos: i64, extend_selection: bool) -> TextAreaState {
+    let chars = state.value.chars()
+    let next = clamp_char_pos(chars, pos)
+    if extend_selection {
+        let anchor = ta_ensure_anchor(state, chars)
+        return ta_with(state, state.value, next, Some(anchor), none)
+    }
+    return ta_with(state, state.value, next, none, none)
+}
+
+/// Selects the word surrounding character index `pos` in a `TextAreaState`.
+pub fn text_area_select_word_at(state: TextAreaState, pos: i64) -> TextAreaState {
+    let chars = state.value.chars()
+    if chars.is_empty() {
+        return ta_with(state, state.value, 0, none, none)
+    }
+    let (lo, hi) = word_bounds_at(chars, pos)
+    return ta_with(state, state.value, hi, Some(lo), none)
+}
+
+/// Selects the entire logical line containing character index `pos`.
+pub fn text_area_select_line_at(state: TextAreaState, pos: i64) -> TextAreaState {
+    let chars = state.value.chars()
+    if chars.is_empty() {
+        return ta_with(state, state.value, 0, none, none)
+    }
+    let ranges = logical_line_ranges(chars)
+    let c = clamp_char_pos(chars, pos)
+    let (ls, le) = ranges[find_logical_line_idx(ranges, c)]
+    return ta_with(state, state.value, le, Some(ls), none)
+}
+
+/// Scrolls the `TextArea` viewport vertically by `delta_rows` (clamped at 0).
+pub fn text_area_scroll_by(state: TextAreaState, delta_rows: i64) -> TextAreaState {
+    let next_sr = (state.scroll_row + delta_rows).max(0)
+    return TextAreaState { value: state.value, cursor: state.cursor, scroll_row: next_sr, scroll_col: state.scroll_col, desired_col: state.desired_col, placeholder: state.placeholder, focused: state.focused, selection_start: state.selection_start, show_line_numbers: state.show_line_numbers, wrap: state.wrap }
+}
+
+/// Adjusts `scroll_row` and `scroll_col` so the cursor is visible inside `area`.
+pub fn text_area_ensure_cursor_visible(state: TextAreaState, area: geometry.Rect) -> TextAreaState {
+    if geometry.rect_is_empty(area) {
+        return state
+    }
+    let chars = state.value.chars()
+    let vp = compute_text_area_viewport(state, chars, area)
+    return TextAreaState { value: state.value, cursor: state.cursor, scroll_row: vp.scroll_row, scroll_col: vp.scroll_col, desired_col: state.desired_col, placeholder: state.placeholder, focused: state.focused, selection_start: state.selection_start, show_line_numbers: state.show_line_numbers, wrap: state.wrap }
+}
+
+/// Maps a screen coordinate `pos` inside a `TextArea` area to a UTF-8 character index.
+pub fn text_area_pos_to_cursor(state: TextAreaState, area: geometry.Rect, pos: geometry.Position) -> i64? {
+    if not geometry.rect_contains(area, pos) {
+        return none
+    }
+    let chars = state.value.chars()
+    let vp = compute_text_area_viewport(state, chars, area)
+    let vrow = vp.scroll_row + (pos.row - area.y)
+    if vrow < 0 or vrow >= vp.vlines.len {
+        return Some(chars.len)
+    }
+    let vl = vp.vlines[vrow]
+    let line_chars = chars.slice(vl.start_char, vl.end_char)
+    let rel_col = (pos.col - (area.x + vp.gutter_w)).max(0)
+    let col_idx = col_to_char_index(line_chars, 0, vp.scroll_col + rel_col)
+    return Some(vl.start_char + col_idx)
+}
+
+/// Applies a keyboard event to a `TextAreaState` (navigation, selection, Enter, word edit, Ctrl+A, Esc).
+pub fn text_area_handle_key(state: TextAreaState, key: event.KeyEvent, viewport_height: i64 = 10) -> TextAreaState {
+    let shift = key.modifiers.shift
+    let ctrl = key.modifiers.ctrl
+    let alt = key.modifiers.alt
+    let meta = key.modifiers.meta
+    match key.code {
+        event.KeyCode.Left => {
+            if ctrl and shift {
+                return text_area_select_word_left(state)
+            }
+            if ctrl {
+                return text_area_move_word_left(state)
+            }
+            if shift {
+                return text_area_select_left(state)
+            }
+            return text_area_move_left(state)
+        }
+        event.KeyCode.Right => {
+            if ctrl and shift {
+                return text_area_select_word_right(state)
+            }
+            if ctrl {
+                return text_area_move_word_right(state)
+            }
+            if shift {
+                return text_area_select_right(state)
+            }
+            return text_area_move_right(state)
+        }
+        event.KeyCode.Up => {
+            if shift {
+                return text_area_select_up(state)
+            }
+            return text_area_move_up(state)
+        }
+        event.KeyCode.Down => {
+            if shift {
+                return text_area_select_down(state)
+            }
+            return text_area_move_down(state)
+        }
+        event.KeyCode.PageUp => {
+            if shift {
+                return text_area_select_page_up(state, viewport_height)
+            }
+            return text_area_move_page_up(state, viewport_height)
+        }
+        event.KeyCode.PageDown => {
+            if shift {
+                return text_area_select_page_down(state, viewport_height)
+            }
+            return text_area_move_page_down(state, viewport_height)
+        }
+        event.KeyCode.Home => {
+            if ctrl and shift {
+                return text_area_select_doc_start(state)
+            }
+            if ctrl {
+                return text_area_move_doc_start(state)
+            }
+            if shift {
+                return text_area_select_home(state)
+            }
+            return text_area_move_home(state)
+        }
+        event.KeyCode.End => {
+            if ctrl and shift {
+                return text_area_select_doc_end(state)
+            }
+            if ctrl {
+                return text_area_move_doc_end(state)
+            }
+            if shift {
+                return text_area_select_end(state)
+            }
+            return text_area_move_end(state)
+        }
+        event.KeyCode.Enter => return text_area_newline(state)
+        event.KeyCode.Backspace => {
+            if ctrl {
+                return text_area_delete_word_left(state)
+            }
+            return text_area_backspace(state)
+        }
+        event.KeyCode.Delete => {
+            if ctrl {
+                return text_area_delete_word_right(state)
+            }
+            return text_area_delete(state)
+        }
+        event.KeyCode.Esc => return text_area_clear_selection(state)
+        event.KeyCode.Char(ch) => {
+            if ctrl and not alt and not meta and (ch == "a" or ch == "A") {
+                return text_area_select_all(state)
+            }
+            if not ctrl and not alt and not meta {
+                return text_area_insert(state, ch)
+            }
+            return state
+        }
+        _ => return state
+    }
+}
+
+/// Updates a `TextAreaState` from click, drag, double/triple-click, or wheel scroll events.
+pub fn text_area_handle_mouse(state: TextAreaState, area: geometry.Rect, mouse: event.MouseEvent) -> TextAreaState {
+    match mouse.kind {
+        event.MouseEventKind.Down(event.MouseButton.Left) => match text_area_pos_to_cursor(state, area, mouse.position) {
+            Some(idx) => {
+                if mouse.click_count >= 3 {
+                    return text_area_select_line_at(state, idx)
+                }
+                if mouse.click_count == 2 {
+                    return text_area_select_word_at(state, idx)
+                }
+                return text_area_set_cursor(state, idx, mouse.modifiers.shift)
+            }
+            none => return state
+        }
+        event.MouseEventKind.Drag(event.MouseButton.Left) => match text_area_pos_to_cursor(state, area, mouse.position) {
+            Some(idx) => return text_area_set_cursor(state, idx, true)
+            none => return state
+        }
+        event.MouseEventKind.ScrollUp => {
+            if geometry.rect_contains(area, mouse.position) {
+                return text_area_scroll_by(state, -3)
+            }
+            return state
+        }
+        event.MouseEventKind.ScrollDown => {
+            if geometry.rect_contains(area, mouse.position) {
+                return text_area_scroll_by(state, 3)
+            }
+            return state
+        }
+        _ => return state
+    }
 }
 
 // ---------- Rendering helpers ----------
@@ -594,6 +2161,51 @@ fn char_wrap_lines(text: str, max_width: i64) -> [str] {
     return out
 }
 
+fn slice_from_display_col(line: str, skip_cols: i64) -> str {
+    if skip_cols <= 0 or line.is_empty() {
+        return line
+    }
+    let mut col = 0
+    let mut out: [str] = []
+    for ch in line.chars() {
+        let cw = buffer.display_width(ch)
+        if col >= skip_cols {
+            out.push(ch)
+        }
+        col += cw
+    }
+    return out.join("")
+}
+
+fn paragraph_lines(spec: Paragraph, width: i64) -> [str] {
+    if width <= 0 {
+        return []
+    }
+    return match spec.wrap {
+        WrapMode.NoWrap => spec.text.split("\n")
+        WrapMode.Word => buffer.wrap_text(spec.text, width)
+        WrapMode.Char => char_wrap_lines(spec.text, width)
+    }
+}
+
+/// Computes the total number of wrapped visual lines for a `Paragraph` at `width`.
+pub fn paragraph_line_count(spec: Paragraph, width: i64) -> i64
+    requires width >= 0
+{
+    let lines = paragraph_lines(spec, width)
+    return lines.len
+}
+
+/// Scrolls a `Paragraph` vertically by `delta_rows`, clamped to valid viewport bounds.
+pub fn paragraph_scroll_by(spec: Paragraph, width: i64, height: i64, delta_rows: i64) -> Paragraph
+    requires width >= 0 and height >= 0
+{
+    let total = paragraph_line_count(spec, width)
+    let max_scroll = (total - height).max(0)
+    let next_scroll = (spec.scroll_offset + delta_rows).min(max_scroll).max(0)
+    return Paragraph { text: spec.text, style: spec.style, alignment: spec.alignment, wrap: spec.wrap, scroll_offset: next_scroll, scroll_x: spec.scroll_x, show_scrollbar: spec.show_scrollbar }
+}
+
 fn render_paragraph(buf: mut buffer.Buffer, area: geometry.Rect, spec: Paragraph) {
     if geometry.rect_is_empty(area) {
         return
@@ -601,19 +2213,153 @@ fn render_paragraph(buf: mut buffer.Buffer, area: geometry.Rect, spec: Paragraph
     if not is_default_style(spec.style) {
         buffer.fill_rect(buf, area, " ", spec.style)
     }
-    let lines = match spec.wrap {
-        WrapMode.NoWrap => spec.text.split("\n")
-        WrapMode.Word => buffer.wrap_text(spec.text, area.width)
-        WrapMode.Char => char_wrap_lines(spec.text, area.width)
+    let mut lines = paragraph_lines(spec, area.width)
+    let has_bar = spec.show_scrollbar and lines.len > area.height and area.width >= 2
+    let text_w = if has_bar {
+        area.width - 1
+    } else {
+        area.width
     }
+    if has_bar {
+        lines = paragraph_lines(spec, text_w)
+    }
+    let text_area = geometry.rect(area.x, area.y, text_w, area.height)
+
     let mut row = 0
     while row < area.height {
         let idx = spec.scroll_offset + row
         if idx < lines.len {
-            let line = buffer.truncate_to_width(lines[idx], area.width)
+            let shifted = if is_no_wrap(spec.wrap) and spec.scroll_x > 0 {
+                slice_from_display_col(lines[idx], spec.scroll_x)
+            } else {
+                lines[idx]
+            }
+            let line = buffer.truncate_to_width(shifted, text_w)
             let lw = buffer.display_width(line)
-            let x = aligned_x(area, lw, spec.alignment)
-            let _ = buffer.write_styled(buf, x, area.y + row, line, spec.style, area.width)
+            let x = aligned_x(text_area, lw, spec.alignment)
+            let _ = buffer.write_styled(buf, x, area.y + row, line, spec.style, text_w)
+        }
+        row += 1
+    }
+
+    if has_bar and lines.len > 0 {
+        let bar_x = area.x + area.width - 1
+        let bar_style = style.dim(spec.style)
+        let thumb_h = (area.height * area.height / lines.len).max(1).min(area.height)
+        let max_scroll = (lines.len - area.height).max(1)
+        let max_thumb_y = area.height - thumb_h
+        let thumb_y = (spec.scroll_offset.min(max_scroll).max(0) * max_thumb_y / max_scroll).min(max_thumb_y).max(0)
+        let mut r = 0
+        while r < area.height {
+            let sym = if r >= thumb_y and r < thumb_y + thumb_h {
+                "█"
+            } else {
+                "│"
+            }
+            let _ = buffer.set_cell(buf, bar_x, area.y + r, buffer.Cell { symbol: sym, style: bar_style })
+            r += 1
+        }
+    }
+}
+
+fn rich_line_width(line: RichLine) -> i64 {
+    let mut w = 0
+    for sp in line.spans {
+        w += buffer.display_width(sp.text)
+    }
+    return w
+}
+
+/// Renders a single multi-style `RichLine` into `buf` and returns the display width written.
+pub fn render_rich_line(buf: mut buffer.Buffer, col: i64, row: i64, line: RichLine, max_width: i64) -> i64
+    requires col >= 0 and row >= 0 and max_width >= 0
+{
+    let mut used = 0
+    for sp in line.spans {
+        if used < max_width and not sp.text.is_empty() {
+            let wrote = buffer.write_styled(buf, col + used, row, sp.text, sp.style, max_width - used)
+            used += wrote
+        }
+    }
+    return used
+}
+
+fn render_rich_paragraph(buf: mut buffer.Buffer, area: geometry.Rect, lines: [RichLine], alignment: geometry.Alignment, scroll_offset: i64) {
+    if geometry.rect_is_empty(area) {
+        return
+    }
+    let mut row = 0
+    while row < area.height {
+        let idx = scroll_offset + row
+        if idx < lines.len {
+            let lw = rich_line_width(lines[idx])
+            let x = aligned_x(area, lw, alignment)
+            let _ = render_rich_line(buf, x, area.y + row, lines[idx], area.width)
+        }
+        row += 1
+    }
+}
+
+fn repeat_spaces(count: i64) -> str {
+    let mut out = ""
+    let mut i = 0
+    while i < count {
+        out = "{out}  "
+        i += 1
+    }
+    return out
+}
+
+fn render_tree(buf: mut buffer.Buffer, area: geometry.Rect, items: [TreeItem], state: ListState, highlight_style: style.Style) {
+    if geometry.rect_is_empty(area) or items.is_empty() {
+        return
+    }
+    let hl = if is_default_style(highlight_style) {
+        style.reverse(style.default_style())
+    } else {
+        highlight_style
+    }
+    let mut offset = state.scroll_offset
+    match state.selected {
+        Some(sel) => {
+            if sel < offset {
+                offset = sel
+            } else if sel >= offset + area.height {
+                offset = sel - area.height + 1
+            }
+        }
+        none => {}
+    }
+
+    let mut row = 0
+    while row < area.height {
+        let idx = offset + row
+        if idx < items.len {
+            let item = items[idx]
+            let is_sel = match state.selected {
+                Some(sel) => sel == idx
+                none => false
+            }
+            let row_rect = geometry.rect(area.x, area.y + row, area.width, 1)
+            let st = if is_sel {
+                style.merge(item.style, hl)
+            } else {
+                item.style
+            }
+            let indent = repeat_spaces(item.depth)
+            let marker = if item.has_children {
+                if item.expanded {
+                    "▾ "
+                } else {
+                    "▸ "
+                }
+            } else {
+                "  "
+            }
+            if is_sel or not is_default_style(st) {
+                buffer.fill_rect(buf, row_rect, " ", st)
+            }
+            let _ = buffer.write_styled(buf, area.x, area.y + row, "{indent}{marker}{item.label}", st, area.width)
         }
         row += 1
     }
@@ -775,16 +2521,12 @@ fn render_text_input(buf: mut buffer.Buffer, area: geometry.Rect, state: TextInp
     let chars = state.value.chars()
     let c = clamp_char_pos(chars, state.cursor)
     // Determine horizontal character scroll so cursor stays within [0, area.width - 1].
-    let mut start_idx = 0
-    let mut cursor_col = buffer.display_width(chars.slice(0, c).join(""))
+    let start_idx = text_input_scroll_start(chars, c, area.width)
+    let cursor_col = buffer.display_width(chars.slice(start_idx, c).join(""))
     let max_cursor_col = if area.width > 1 {
         area.width - 1
     } else {
         0
-    }
-    while cursor_col > max_cursor_col and start_idx < c {
-        cursor_col -= buffer.display_width(chars[start_idx])
-        start_idx += 1
     }
 
     let sel_lo = match state.selection_start {
@@ -820,6 +2562,111 @@ fn render_text_input(buf: mut buffer.Buffer, area: geometry.Rect, state: TextInp
     if state.focused {
         let cx = area.x + cursor_col.min(max_cursor_col).max(0)
         return Some(geometry.position(cx, area.y))
+    }
+    return none
+}
+
+fn format_gutter_label(vl: VisualLine, gutter_w: i64, num_digits: i64) -> str {
+    if vl.is_first {
+        let num_s = pad_left_spaces("{vl.logical_line + 1}", num_digits)
+        return "{num_s} "
+    }
+    return pad_left_spaces("", gutter_w)
+}
+
+fn render_text_area_row(buf: mut buffer.Buffer, text_x: i64, y: i64, text_w: i64, scroll_col: i64, chars: [str], start_char: i64, end_char: i64, sel_lo: i64, sel_hi: i64, s: style.Style) {
+    let sel_style = style.reverse(s)
+    let mut col_disp = 0
+    let mut col_out = 0
+    let mut ci = start_char
+    while ci < end_char and col_out < text_w {
+        let ch = chars[ci]
+        let cw = buffer.display_width(ch)
+        if col_disp >= scroll_col {
+            if col_out + cw <= text_w {
+                let in_sel = sel_lo >= 0 and ci >= sel_lo and ci < sel_hi
+                let cst = if in_sel {
+                    sel_style
+                } else {
+                    s
+                }
+                let wrote = buffer.write_styled(buf, text_x + col_out, y, ch, cst, text_w - col_out)
+                col_out += wrote
+            } else {
+                ci = end_char
+            }
+        }
+        col_disp += cw
+        ci += 1
+    }
+
+    // Highlight newline cell when selection spans across the end of this logical line.
+    if sel_lo >= 0 and end_char < chars.len and chars[end_char] == "\n" and end_char >= sel_lo and end_char < sel_hi and col_out < text_w {
+        let _ = buffer.write_styled(buf, text_x + col_out, y, " ", sel_style, 1)
+    }
+}
+
+fn render_text_area(buf: mut buffer.Buffer, area: geometry.Rect, state: TextAreaState, s: style.Style) -> geometry.Position? {
+    if geometry.rect_is_empty(area) {
+        return none
+    }
+    buffer.fill_rect(buf, area, " ", s)
+
+    let chars = state.value.chars()
+    let vp = compute_text_area_viewport(state, chars, area)
+    let gutter_w = vp.gutter_w
+    let text_w = vp.text_w
+    let vlines = vp.vlines
+    let scroll_row = vp.scroll_row
+    let scroll_col = vp.scroll_col
+    let gutter_style = style.dim(s)
+    let sel_style = style.reverse(s)
+    let c = clamp_char_pos(chars, state.cursor)
+    let sel_lo = match state.selection_start {
+        Some(sel) => c.min(clamp_char_pos(chars, sel))
+        none => -1
+    }
+    let sel_hi = match state.selection_start {
+        Some(sel) => c.max(clamp_char_pos(chars, sel))
+        none => -1
+    }
+    let num_digits = if gutter_w > 1 {
+        gutter_w - 1
+    } else {
+        0
+    }
+    let text_x = area.x + gutter_w
+
+    if state.value.is_empty() and not state.placeholder.is_empty() {
+        let ph_lines = state.placeholder.split("\n")
+        let mut pr = 0
+        while pr < area.height and pr < ph_lines.len {
+            let _ = buffer.write_styled(buf, text_x, area.y + pr, ph_lines[pr], gutter_style, text_w)
+            pr += 1
+        }
+    }
+
+    let mut row = 0
+    while row < area.height {
+        let vidx = scroll_row + row
+        if vidx < vlines.len {
+            let vl = vlines[vidx]
+            let y = area.y + row
+            if gutter_w > 0 {
+                let label = format_gutter_label(vl, gutter_w, num_digits)
+                let _ = buffer.write_styled(buf, area.x, y, label, gutter_style, gutter_w)
+            }
+            render_text_area_row(buf, text_x, y, text_w, scroll_col, chars, vl.start_char, vl.end_char, sel_lo, sel_hi, s)
+        }
+        row += 1
+    }
+
+    if state.focused {
+        let cy = area.y + (vp.cursor_vrow - scroll_row)
+        let cx = text_x + (vp.cursor_col - scroll_col)
+        if cy >= area.y and cy < area.y + area.height and cx >= text_x and cx < text_x + text_w {
+            return Some(geometry.position(cx, cy))
+        }
     }
     return none
 }
@@ -907,6 +2754,12 @@ fn infer_child_constraint<Msg>(node: Node<Msg>, vertical: bool) -> layout.Constr
             }
             return layout.Constraint.Fill(1)
         }
+        Node.RichParagraph(lines, _, _) => {
+            if vertical and lines.len == 1 {
+                return layout.Constraint.Fixed(1)
+            }
+            return layout.Constraint.Fill(1)
+        }
         Node.Button(_, _, _, _) => {
             if vertical {
                 return layout.Constraint.Fixed(1)
@@ -963,6 +2816,12 @@ fn resolve_container_layout<Msg>(spec: layout.Layout, children: [Node<Msg>], ver
 }
 
 fn merge_render_results(a: RenderResult, b: RenderResult) -> RenderResult {
+    if b.modal_active {
+        return b
+    }
+    if a.modal_active {
+        return a
+    }
     let mut hits = a.hits
     for h in b.hits {
         hits.push(h)
@@ -971,9 +2830,10 @@ fn merge_render_results(a: RenderResult, b: RenderResult) -> RenderResult {
         Some(p) => Some(p)
         none => a.cursor
     }
-    return RenderResult { hits: hits, cursor: cur }
+    return RenderResult { hits: hits, cursor: cur, modal_active: false }
 }
 
+/// Renders a declarative widget `Node<Msg>` tree into `buf` within `area`.
 pub fn render_node<Msg>(buf: mut buffer.Buffer, area: geometry.Rect, node: Node<Msg>) -> RenderResult {
     if geometry.rect_is_empty(area) {
         return RenderResult {}
@@ -987,6 +2847,10 @@ pub fn render_node<Msg>(buf: mut buffer.Buffer, area: geometry.Rect, node: Node<
         }
         Node.Paragraph(spec) => {
             render_paragraph(buf, area, spec)
+            return RenderResult {}
+        }
+        Node.RichParagraph(lines, alignment, scroll_offset) => {
+            render_rich_paragraph(buf, area, lines, alignment, scroll_offset)
             return RenderResult {}
         }
         Node.Focusable(id, children) => {
@@ -1043,12 +2907,20 @@ pub fn render_node<Msg>(buf: mut buffer.Buffer, area: geometry.Rect, node: Node<
             render_list(buf, area, items, state, hl)
             return RenderResult {}
         }
+        Node.Tree(items, state, hl) => {
+            render_tree(buf, area, items, state, hl)
+            return RenderResult {}
+        }
         Node.Table(cols, rows, state, hl) => {
             render_table(buf, area, cols, rows, state, hl)
             return RenderResult {}
         }
         Node.TextInput(state, s) => {
             let cur = render_text_input(buf, area, state, s)
+            return RenderResult { hits: [], cursor: cur }
+        }
+        Node.TextArea(state, s) => {
+            let cur = render_text_area(buf, area, state, s)
             return RenderResult { hits: [], cursor: cur }
         }
         Node.Button(label, _, s, focused) => {
@@ -1085,12 +2957,12 @@ pub fn render_node<Msg>(buf: mut buffer.Buffer, area: geometry.Rect, node: Node<
             buffer.clear_area(buf, dialog)
             let frame = Block { title: spec.title, title_alignment: geometry.Alignment.Center, border: BorderStyle.Rounded, padding: geometry.padding_xy(1, 0) }
             let inner = draw_block_frame(buf, dialog, frame)
-            let mut acc = RenderResult {}
+            let mut acc = RenderResult { hits: [], cursor: none, modal_active: false }
             for child in children {
                 let sub = render_node<Msg>(buf, inner, child)
                 acc = merge_render_results(acc, sub)
             }
-            return acc
+            return RenderResult { hits: acc.hits, cursor: acc.cursor, modal_active: true }
         }
     }
 }
@@ -1116,6 +2988,7 @@ fn hit_tabs_index(area: geometry.Rect, spec: Tabs, pos: geometry.Position) -> i6
     return none
 }
 
+/// Resolves a mouse click position in `area` to the topmost widget message, if any.
 pub fn hit_message<Msg>(area: geometry.Rect, node: Node<Msg>, pos: geometry.Position) -> Msg? {
     if not geometry.rect_contains(area, pos) {
         return none
@@ -1323,4 +3196,534 @@ test "widget tree rendering and hit_message dispatch" {
         Some(TestMsg.Click) => true
         _ => false
     }
+}
+
+test "text editing core and TextInput selection, word ops, and hit mapping" {
+    assert normalize_newlines("a\r\nb\rc\nd") == "a\nb\nc\nd"
+    assert normalize_newlines("") == ""
+
+    // Word navigation and deletion across ASCII + Korean words
+    let mut ti = TextInputState { value: "hello 안녕 world_1", cursor: 16, focused: true }
+    ti = text_input_move_word_left(ti)
+    assert ti.cursor == 9
+    ti = text_input_move_word_left(ti)
+    assert ti.cursor == 6
+    ti = text_input_move_word_left(ti)
+    assert ti.cursor == 0
+    ti = text_input_move_word_right(ti)
+    assert ti.cursor == 5
+    ti = text_input_move_word_right(ti)
+    assert ti.cursor == 8
+    ti = text_input_move_end(ti)
+    assert ti.cursor == 16
+    ti = text_input_move_home(ti)
+    assert ti.cursor == 0
+
+    let dw_l = text_input_delete_word_left(TextInputState { value: "foo bar baz", cursor: 7 })
+    assert dw_l.value == "foo  baz" and dw_l.cursor == 4
+    let dw_r = text_input_delete_word_right(TextInputState { value: "foo bar baz", cursor: 4 })
+    assert dw_r.value == "foo  baz" and dw_r.cursor == 4
+
+    // Keyboard selection extension, replacement, and clear
+    let mut sel = TextInputState { value: "한글 test ok", cursor: 2 }
+    sel = text_input_select_word_right(sel)
+    assert match text_input_selected_text(sel) {
+        Some(s) => s == " test"
+        none => false
+    }
+    sel = text_input_select_left(sel)
+    assert match text_input_selected_text(sel) {
+        Some(s) => s == " tes"
+        none => false
+    }
+    sel = text_input_select_home(sel)
+    assert match text_input_selected_text(sel) {
+        Some(s) => s == "한글"
+        none => false
+    }
+    sel = text_input_select_all(sel)
+    assert match text_input_selected_text(sel) {
+        Some(s) => s == "한글 test ok"
+        none => false
+    }
+    let (after_cut, cut_txt) = text_input_cut(sel)
+    assert after_cut.value == "" and after_cut.cursor == 0
+    assert match cut_txt {
+        Some(s) => s == "한글 test ok"
+        none => false
+    }
+
+    // Double-click word bounds
+    let wsel = text_input_select_word_at(TextInputState { value: "hi 한글!", cursor: 0 }, 4)
+    assert match text_input_selected_text(wsel) {
+        Some(s) => s == "한글"
+        none => false
+    }
+    let cleared = text_input_clear_selection(wsel)
+    assert match text_input_selected_text(cleared) {
+        none => true
+        Some(_) => false
+    }
+
+    // Set cursor with/without extending selection
+    let sc1 = text_input_set_cursor(TextInputState { value: "abcdef", cursor: 1 }, 4, true)
+    assert match text_input_selected_text(sc1) {
+        Some(s) => s == "bcd"
+        none => false
+    }
+    let sc2 = text_input_set_cursor(sc1, 5, false)
+    assert sc2.cursor == 5 and match sc2.selection_start {
+        none => true
+        Some(_) => false
+    }
+
+    // Coordinate to cursor with wide Korean chars ("한글A" => cols 0-1:'한', 2-3:'글', 4:'A')
+    let wide_ti = TextInputState { value: "한글A", cursor: 0, focused: true }
+    let inp_area = geometry.rect(2, 5, 10, 1)
+    assert match text_input_pos_to_cursor(wide_ti, inp_area, geometry.position(2, 5)) {
+        Some(i) => i == 0
+        none => false
+    }
+    assert match text_input_pos_to_cursor(wide_ti, inp_area, geometry.position(3, 5)) {
+        Some(i) => i == 1
+        none => false
+    }
+    assert match text_input_pos_to_cursor(wide_ti, inp_area, geometry.position(4, 5)) {
+        Some(i) => i == 1
+        none => false
+    }
+    assert match text_input_pos_to_cursor(wide_ti, inp_area, geometry.position(6, 5)) {
+        Some(i) => i == 2
+        none => false
+    }
+    assert match text_input_pos_to_cursor(wide_ti, inp_area, geometry.position(2, 6)) {
+        none => true
+        Some(_) => false
+    }
+
+    // Key event dispatch
+    let mut kti = TextInputState { value: "ab cd", cursor: 5, focused: true }
+    kti = text_input_handle_key(kti, event.KeyEvent { code: event.KeyCode.Left, modifiers: event.KeyModifiers { ctrl: true, shift: true } })
+    assert match text_input_selected_text(kti) {
+        Some(s) => s == "cd"
+        none => false
+    }
+    kti = text_input_handle_key(kti, event.KeyEvent { code: event.KeyCode.Esc })
+    assert match text_input_selected_text(kti) {
+        none => true
+        Some(_) => false
+    }
+    kti = text_input_handle_key(kti, event.KeyEvent { code: event.KeyCode.Char("a"), modifiers: event.KeyModifiers { ctrl: true } })
+    assert match text_input_selected_text(kti) {
+        Some(s) => s == "ab cd"
+        none => false
+    }
+    kti = text_input_handle_key(kti, event.KeyEvent { code: event.KeyCode.Char("X") })
+    assert kti.value == "X" and kti.cursor == 1
+}
+
+test "TextArea multiline editing, wrapping, selection, cursor, and mouse" {
+    // 1. Insert with CRLF normalization & newline
+    let mut ta = TextAreaState { focused: true, show_line_numbers: true, wrap: WrapMode.Word }
+    ta = text_area_insert(ta, "hello world\r\n한글 줄")
+    assert ta.value == "hello world\n한글 줄"
+    assert ta.cursor == 16
+
+    // 2. Vertical movement preserves desired display column across wide Korean chars
+    ta = text_area_move_home(ta)
+    assert ta.cursor == 12
+    ta = text_area_move_right(ta)
+    ta = text_area_move_right(ta)
+    assert ta.cursor == 14
+    ta = text_area_move_up(ta)
+    assert ta.cursor == 4
+    ta = text_area_move_down(ta)
+    assert ta.cursor == 14
+
+    // 3. Doc start/end and page movement
+    ta = text_area_move_doc_start(ta)
+    assert ta.cursor == 0
+    ta = text_area_move_doc_end(ta)
+    assert ta.cursor == 16
+
+    let paged_src = TextAreaState { value: "1\n2\n3\n4\n5\n6", cursor: 0, focused: true }
+    let paged = text_area_move_page_down(paged_src, 3)
+    assert paged.cursor == 6
+    let paged_back = text_area_move_page_up(paged, 3)
+    assert paged_back.cursor == 0
+
+    // 4. Multi-line selection, cut, and replace
+    let mut sel_ta = TextAreaState { value: "abc\ndef\nghi", cursor: 1 }
+    sel_ta = text_area_select_down(sel_ta)
+    assert match text_area_selected_text(sel_ta) {
+        Some(s) => s == "bc\nd"
+        none => false
+    }
+    let (after_cut, cut_txt) = text_area_cut(sel_ta)
+    assert after_cut.value == "aef\nghi" and after_cut.cursor == 1
+    assert match cut_txt {
+        Some(s) => s == "bc\nd"
+        none => false
+    }
+    let replaced = text_area_insert(sel_ta, "X\r\nY")
+    assert replaced.value == "aX\nYef\nghi" and replaced.cursor == 4
+
+    // 5. Render with line numbers & hardware cursor placement
+    let area = geometry.rect(0, 0, 14, 3)
+    let mut buf = buffer.new_buffer(area)
+    let rta = TextAreaState { value: "aa\nbb\n한글\ncc", cursor: 8, focused: true, show_line_numbers: true, wrap: WrapMode.NoWrap }
+    let rr = render_node<TestMsg>(buf, area, text_area(rta))
+    assert match rr.cursor {
+        Some(pos) => pos.col == 6 and pos.row == 2
+        none => false
+    }
+    // Line number gutter renders "1 " on row 0
+    assert match buffer.get_cell(buf, 0, 0) {
+        Some(c) => c.symbol == "1"
+        none => false
+    }
+
+    // 6. Mouse click, double-click word, triple-click line, and wheel scroll
+    let mut mta = TextAreaState { value: "hello world\n한글 테스트", cursor: 0, focused: true, show_line_numbers: true, wrap: WrapMode.NoWrap }
+    let m_area = geometry.rect(0, 0, 20, 4)
+    // Click on row 1, col 4 (gutter is 2 cols "1 ", so rel_col=2 => after '한')
+    mta = text_area_handle_mouse(mta, m_area, event.MouseEvent { kind: event.MouseEventKind.Down(event.MouseButton.Left), position: geometry.position(4, 1), click_count: 1 })
+    assert mta.cursor == 13
+    // Double-click word on row 0 col 2 ('hello')
+    mta = text_area_handle_mouse(mta, m_area, event.MouseEvent { kind: event.MouseEventKind.Down(event.MouseButton.Left), position: geometry.position(3, 0), click_count: 2 })
+    assert match text_area_selected_text(mta) {
+        Some(s) => s == "hello"
+        none => false
+    }
+    // Triple-click line on row 1
+    mta = text_area_handle_mouse(mta, m_area, event.MouseEvent { kind: event.MouseEventKind.Down(event.MouseButton.Left), position: geometry.position(3, 1), click_count: 3 })
+    assert match text_area_selected_text(mta) {
+        Some(s) => s == "한글 테스트"
+        none => false
+    }
+    // Scroll down / up
+    mta = text_area_handle_mouse(mta, m_area, event.MouseEvent { kind: event.MouseEventKind.ScrollDown, position: geometry.position(3, 1) })
+    assert mta.scroll_row == 3
+    mta = text_area_handle_mouse(mta, m_area, event.MouseEvent { kind: event.MouseEventKind.ScrollUp, position: geometry.position(3, 1) })
+    assert mta.scroll_row == 0
+
+    // 7. Word wrap hardware cursor position
+    let wrap_area = geometry.rect(0, 0, 8, 4)
+    let mut wrap_buf = buffer.new_buffer(wrap_area)
+    let wta = TextAreaState { value: "abcd efgh", cursor: 6, focused: true, wrap: WrapMode.Word }
+    let wrr = render_node<TestMsg>(wrap_buf, wrap_area, text_area(wta))
+    assert match wrr.cursor {
+        Some(pos) => pos.col == 1 and pos.row == 1
+        none => false
+    }
+
+    // 8. Key event dispatch
+    let mut kta = TextAreaState { value: "one\ntwo", cursor: 0, focused: true }
+    kta = text_area_handle_key(kta, event.KeyEvent { code: event.KeyCode.End })
+    kta = text_area_handle_key(kta, event.KeyEvent { code: event.KeyCode.Enter })
+    kta = text_area_handle_key(kta, event.KeyEvent { code: event.KeyCode.Char("X") })
+    assert kta.value == "one\nX\ntwo"
+}
+
+test "modal hit barrier, focus scoping, list/table mouse, and TextInput mouse" {
+    // 1. Modal blocks background Focusable hits & reports modal_active=true
+    let area = geometry.rect(0, 0, 40, 12)
+    let mut buf = buffer.new_buffer(area)
+    let modal_spec = Modal { title: Some("Dialog"), width: layout.Constraint.Fixed(20), height: layout.Constraint.Fixed(6) }
+    let bg_focus: Node<TestMsg> = focusable(FocusId { id: "bg" }, button("BG", TestMsg.Click))
+    let fg_modal: Node<TestMsg> = modal(modal_spec, focusable(FocusId { id: "ok" }, button("OK", TestMsg.Click)))
+    let tree: Node<TestMsg> = column([bg_focus, fg_modal])
+    let rr = render_node<TestMsg>(buf, area, tree)
+    assert rr.modal_active
+    assert rr.hits.len == 1 and rr.hits[0].id.id == "ok"
+    assert hit_modal_backdrop(area, modal_spec, geometry.position(0, 0))
+    assert not hit_modal_backdrop(area, modal_spec, geometry.position(20, 6))
+
+    // 2. focus_scope restricts active/order to modal FocusIds
+    let full = FocusOrder { ids: [FocusId { id: "a" }, FocusId { id: "b" }, FocusId { id: "m1" }, FocusId { id: "m2" }], active: Some(FocusId { id: "a" }) }
+    let scoped = focus_scope(full, [FocusId { id: "m1" }, FocusId { id: "m2" }])
+    assert scoped.ids.len == 2
+    assert match scoped.active {
+        Some(f) => f.id == "m1"
+        none => false
+    }
+    let next_s = focus_next(scoped)
+    assert match next_s.active {
+        Some(f) => f.id == "m2"
+        none => false
+    }
+    let wrap_s = focus_next(next_s)
+    assert match wrap_s.active {
+        Some(f) => f.id == "m1"
+        none => false
+    }
+
+    // 3. List/Table clamp, scroll, and hit index
+    let lc = list_clamp_selection(ListState { selected: Some(9), scroll_offset: 7 }, 3)
+    assert lc.scroll_offset == 2 and match lc.selected {
+        Some(i) => i == 2
+        none => false
+    }
+    let l_empty = list_clamp_selection(ListState { selected: Some(2), scroll_offset: 1 }, 0)
+    assert l_empty.scroll_offset == 0 and match l_empty.selected {
+        none => true
+        Some(_) => false
+    }
+    let l_scrolled = list_scroll_by(ListState { selected: none, scroll_offset: 0 }, 5, 2)
+    assert l_scrolled.scroll_offset == 2
+    let l_area = geometry.rect(0, 0, 20, 4)
+    assert match hit_list_index(l_area, l_scrolled, 5, geometry.position(1, 1)) {
+        Some(idx) => idx == 3
+        none => false
+    }
+
+    let tc = table_clamp_selection(TableState { selected_row: Some(5), scroll_offset: 4 }, 2)
+    assert tc.scroll_offset == 1 and match tc.selected_row {
+        Some(i) => i == 1
+        none => false
+    }
+    let t_area = geometry.rect(0, 0, 20, 5) // row 0 header, row 1 sep, rows 2..4 data
+    let ts0 = TableState { selected_row: Some(0), scroll_offset: 0 }
+    assert match hit_table_row(t_area, ts0, 4, geometry.position(1, 0)) {
+        none => true
+        Some(_) => false
+    }
+    assert match hit_table_row(t_area, ts0, 4, geometry.position(1, 3)) {
+        Some(idx) => idx == 1
+        none => false
+    }
+
+    // 4. TextInput mouse click, drag, double-click, triple-click
+    let mut mti = TextInputState { value: "hello world", cursor: 0, focused: true }
+    let ti_area = geometry.rect(0, 0, 20, 1)
+    mti = text_input_handle_mouse(mti, ti_area, event.MouseEvent { kind: event.MouseEventKind.Down(event.MouseButton.Left), position: geometry.position(2, 0), click_count: 2 })
+    assert match text_input_selected_text(mti) {
+        Some(s) => s == "hello"
+        none => false
+    }
+    mti = text_input_handle_mouse(mti, ti_area, event.MouseEvent { kind: event.MouseEventKind.Down(event.MouseButton.Left), position: geometry.position(2, 0), click_count: 3 })
+    assert match text_input_selected_text(mti) {
+        Some(s) => s == "hello world"
+        none => false
+    }
+    mti = text_input_handle_mouse(mti, ti_area, event.MouseEvent { kind: event.MouseEventKind.Down(event.MouseButton.Left), position: geometry.position(1, 0), click_count: 1 })
+    mti = text_input_handle_mouse(mti, ti_area, event.MouseEvent { kind: event.MouseEventKind.Drag(event.MouseButton.Left), position: geometry.position(4, 0) })
+    assert match text_input_selected_text(mti) {
+        Some(s) => s == "ell"
+        none => false
+    }
+}
+
+// ---------- Undo / Redo edit history ----------
+fn opt_i64_eq(a: i64?, b: i64?) -> bool {
+    match a {
+        Some(va) => match b {
+            Some(vb) => return va == vb
+            none => return false
+        }
+        none => match b {
+            Some(_) => return false
+            none => return true
+        }
+    }
+}
+
+fn snapshot_eq(a: EditSnapshot, b: EditSnapshot) -> bool {
+    return a.value == b.value and a.cursor == b.cursor and opt_i64_eq(a.selection_start, b.selection_start)
+}
+
+fn push_capped(stack: [EditSnapshot], snap: EditSnapshot, max_entries: i64) -> [EditSnapshot] {
+    let mut out = stack
+    if out.len >= max_entries {
+        let drop = out.len - max_entries + 1
+        out = out.slice(drop, out.len)
+    }
+    out.push(snap)
+    return out
+}
+
+/// Creates an empty `EditHistory` holding at most `max_entries` undo snapshots.
+pub fn history_new(max_entries: i64 = 100) -> EditHistory
+    requires max_entries >= 1
+{
+    return EditHistory { undo_stack: [], redo_stack: [], max_entries: max_entries }
+}
+
+/// Returns `true` if at least one snapshot can be undone.
+pub fn history_can_undo(history: EditHistory) -> bool {
+    return not history.undo_stack.is_empty()
+}
+
+/// Returns `true` if at least one snapshot can be redone.
+pub fn history_can_redo(history: EditHistory) -> bool {
+    return not history.redo_stack.is_empty()
+}
+
+/// Records `snapshot` onto the undo stack, deduplicating adjacent repeats and clearing redo.
+pub fn history_push(history: EditHistory, snapshot: EditSnapshot) -> EditHistory {
+    if not history.undo_stack.is_empty() and snapshot_eq(history.undo_stack[history.undo_stack.len - 1], snapshot) {
+        return EditHistory { undo_stack: history.undo_stack, redo_stack: [], max_entries: history.max_entries }
+    }
+    let next_undo = push_capped(history.undo_stack, snapshot, history.max_entries)
+    return EditHistory { undo_stack: next_undo, redo_stack: [], max_entries: history.max_entries }
+}
+
+/// Pops the previous snapshot from the undo stack and pushes `current` onto the redo stack.
+pub fn history_undo(history: EditHistory, current: EditSnapshot) -> HistoryStep {
+    if history.undo_stack.is_empty() {
+        return HistoryStep { history: history, snapshot: none }
+    }
+    let last_idx = history.undo_stack.len - 1
+    let restored = history.undo_stack[last_idx]
+    let next_undo = history.undo_stack.slice(0, last_idx)
+    let next_redo = push_capped(history.redo_stack, current, history.max_entries)
+    return HistoryStep { history: EditHistory { undo_stack: next_undo, redo_stack: next_redo, max_entries: history.max_entries }, snapshot: Some(restored) }
+}
+
+/// Pops the next snapshot from the redo stack and pushes `current` onto the undo stack.
+pub fn history_redo(history: EditHistory, current: EditSnapshot) -> HistoryStep {
+    if history.redo_stack.is_empty() {
+        return HistoryStep { history: history, snapshot: none }
+    }
+    let last_idx = history.redo_stack.len - 1
+    let restored = history.redo_stack[last_idx]
+    let next_redo = history.redo_stack.slice(0, last_idx)
+    let next_undo = push_capped(history.undo_stack, current, history.max_entries)
+    return HistoryStep { history: EditHistory { undo_stack: next_undo, redo_stack: next_redo, max_entries: history.max_entries }, snapshot: Some(restored) }
+}
+
+/// Captures an `EditSnapshot` from a `TextInputState`.
+pub fn text_input_snapshot(state: TextInputState) -> EditSnapshot {
+    return EditSnapshot { value: state.value, cursor: state.cursor, selection_start: state.selection_start }
+}
+
+/// Restores text, cursor, and selection from `snap` into `state`.
+pub fn text_input_apply_snapshot(state: TextInputState, snap: EditSnapshot) -> TextInputState {
+    let chars = snap.value.chars()
+    let c = clamp_char_pos(chars, snap.cursor)
+    return TextInputState { value: snap.value, cursor: c, placeholder: state.placeholder, focused: state.focused, selection_start: snap.selection_start }
+}
+
+/// Captures an `EditSnapshot` from a `TextAreaState`.
+pub fn text_area_snapshot(state: TextAreaState) -> EditSnapshot {
+    return EditSnapshot { value: state.value, cursor: state.cursor, selection_start: state.selection_start }
+}
+
+/// Restores text, cursor, and selection from `snap` into `state`.
+pub fn text_area_apply_snapshot(state: TextAreaState, snap: EditSnapshot) -> TextAreaState {
+    let chars = snap.value.chars()
+    let c = clamp_char_pos(chars, snap.cursor)
+    return ta_with(state, snap.value, c, snap.selection_start, none)
+}
+
+test "Paragraph scroll/scrollbar, RichLine multi-style, and Tree widget" {
+    // 1. Paragraph line count, vertical clamping, horizontal scroll, and scrollbar
+    let p0 = Paragraph { text: "L1\nL2\nL3\nL4\nL5", wrap: WrapMode.NoWrap, show_scrollbar: true }
+    assert paragraph_line_count(p0, 10) == 5
+    let p1 = paragraph_scroll_by(p0, 10, 3, 10)
+    assert p1.scroll_offset == 2
+    let p2 = paragraph_scroll_by(p1, 10, 3, -5)
+    assert p2.scroll_offset == 0
+
+    let p_area = geometry.rect(0, 0, 10, 3)
+    let mut p_buf = buffer.new_buffer(p_area)
+    let _ = render_node<TestMsg>(p_buf, p_area, paragraph(p1))
+    // Rightmost column has scrollbar thumb/track
+    assert match buffer.get_cell(p_buf, 9, 2) {
+        Some(c) => c.symbol == "█"
+        none => false
+    }
+    assert match buffer.get_cell(p_buf, 9, 0) {
+        Some(c) => c.symbol == "│"
+        none => false
+    }
+
+    let ph = Paragraph { text: "abcdef", wrap: WrapMode.NoWrap, scroll_x: 2 }
+    let mut ph_buf = buffer.new_buffer(geometry.rect(0, 0, 6, 1))
+    let _ = render_node<TestMsg>(ph_buf, geometry.rect(0, 0, 6, 1), paragraph(ph))
+    assert match buffer.get_cell(ph_buf, 0, 0) {
+        Some(c) => c.symbol == "c"
+        none => false
+    }
+
+    // 2. Span / RichLine multi-style rendering
+    let rl = rich_line([span("Hi ", style.bold(style.default_style())), span("한", style.fg(style.default_style(), style.Color.Cyan))])
+    let mut r_buf = buffer.new_buffer(geometry.rect(0, 0, 10, 1))
+    let _ = render_node<TestMsg>(r_buf, geometry.rect(0, 0, 10, 1), rich_paragraph([rl]))
+    assert match buffer.get_cell(r_buf, 0, 0) {
+        Some(c) => c.symbol == "H" and c.style.modifiers.bold
+        none => false
+    }
+    assert match buffer.get_cell(r_buf, 3, 0) {
+        Some(c) => c.symbol == "한" and match c.style.fg {
+            style.Color.Cyan => true
+            _ => false
+        }
+        none => false
+    }
+
+    // 3. Flat Tree rendering with indentation & expand/collapse markers
+    let items = [TreeItem { label: "src", depth: 0, has_children: true, expanded: true }, TreeItem { label: "lib.avo", depth: 1 }, TreeItem { label: "docs", depth: 0, has_children: true, expanded: false }]
+    let t_area = geometry.rect(0, 0, 20, 3)
+    let mut t_buf = buffer.new_buffer(t_area)
+    let _ = render_node<TestMsg>(t_buf, t_area, tree(items, ListState { selected: Some(1) }))
+    assert match buffer.get_cell(t_buf, 0, 0) {
+        Some(c) => c.symbol == "▾"
+        none => false
+    }
+    assert match buffer.get_cell(t_buf, 4, 1) {
+        Some(c) => c.symbol == "l" and c.style.modifiers.reverse
+        none => false
+    }
+    assert match buffer.get_cell(t_buf, 0, 2) {
+        Some(c) => c.symbol == "▸"
+        none => false
+    }
+}
+
+test "EditHistory bounded undo and redo for TextInput and TextArea" {
+    let mut h = history_new(2)
+    assert not history_can_undo(h) and not history_can_redo(h)
+
+    let mut ti = TextInputState { value: "", cursor: 0, focused: true }
+    h = history_push(h, text_input_snapshot(ti))
+    // Duplicate push is ignored
+    h = history_push(h, text_input_snapshot(ti))
+    assert h.undo_stack.len == 1
+
+    ti = text_input_insert(ti, "a")
+    h = history_push(h, text_input_snapshot(ti))
+    ti = text_input_insert(ti, "b")
+    h = history_push(h, text_input_snapshot(ti))
+    // max_entries=2 trims oldest ("") -> undo stack is ["a", "ab"]
+    assert h.undo_stack.len == 2
+
+    ti = text_input_insert(ti, "c")
+    let u1 = history_undo(h, text_input_snapshot(ti))
+    h = u1.history
+    ti = match u1.snapshot {
+        Some(s) => text_input_apply_snapshot(ti, s)
+        none => ti
+    }
+    assert ti.value == "ab" and ti.cursor == 2 and history_can_redo(h)
+
+    let r1 = history_redo(h, text_input_snapshot(ti))
+    h = r1.history
+    ti = match r1.snapshot {
+        Some(s) => text_input_apply_snapshot(ti, s)
+        none => ti
+    }
+    assert ti.value == "abc" and ti.cursor == 3 and not history_can_redo(h)
+
+    // TextArea snapshot roundtrip
+    let mut ta = TextAreaState { value: "line1", cursor: 5, focused: true }
+    let mut ah = history_new(10)
+    ah = history_push(ah, text_area_snapshot(ta))
+    ta = text_area_insert(ta, "\nline2")
+    let au = history_undo(ah, text_area_snapshot(ta))
+    ta = match au.snapshot {
+        Some(s) => text_area_apply_snapshot(ta, s)
+        none => ta
+    }
+    assert ta.value == "line1" and ta.cursor == 5
 }

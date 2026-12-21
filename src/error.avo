@@ -1,4 +1,5 @@
 // Error types for terminal.
+/// Category of an error returned by terminal, event, or clipboard operations.
 pub enum TerminalErrorKind {
     Io
     NotATty
@@ -12,11 +13,13 @@ pub enum TerminalErrorKind {
     Other
 }
 
+/// Error value returned by fallible `terminal` APIs.
 pub struct TerminalError {
     pub kind: TerminalErrorKind
     pub message: str
 }
 
+/// Formatting trait implemented by `TerminalError`.
 pub trait Display {
     fn show(self) -> str
 }
@@ -27,42 +30,52 @@ impl Display for TerminalError {
     }
 }
 
+/// Creates a `TerminalError` with the given kind and message.
 pub fn new(kind: TerminalErrorKind, message: str) -> TerminalError {
     return TerminalError { kind: kind, message: message }
 }
 
+/// Creates an I/O error.
 pub fn io(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.Io, message: message }
 }
 
+/// Creates an error indicating that a TTY was required but unavailable.
 pub fn not_a_tty(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.NotATty, message: message }
 }
 
+/// Creates an error indicating an unsupported feature or platform operation.
 pub fn unsupported(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.Unsupported, message: message }
 }
 
+/// Creates an error indicating an invalid argument value.
 pub fn invalid_argument(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.InvalidArgument, message: message }
 }
 
+/// Creates an error indicating invalid UTF-8 or text encoding.
 pub fn invalid_encoding(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.InvalidEncoding, message: message }
 }
 
+/// Creates an error indicating the clipboard backend is unavailable.
 pub fn clipboard_unavailable(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.ClipboardUnavailable, message: message }
 }
 
+/// Creates a platform-specific OS API error.
 pub fn platform(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.Platform, message: message }
 }
 
+/// Creates an error indicating an operation was interrupted.
 pub fn interrupted(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.Interrupted, message: message }
 }
 
+/// Creates an error indicating an operation timed out.
 pub fn timed_out(message: str) -> TerminalError {
     return TerminalError { kind: TerminalErrorKind.TimedOut, message: message }
 }

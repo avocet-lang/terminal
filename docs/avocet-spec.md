@@ -1,6 +1,6 @@
 ---
 uri: avocet://spec/compact
-spec_version: 0.4.14
+spec_version: 0.4.17
 language: avocet
 file_extension: .avo
 cli: avocet
@@ -10,7 +10,7 @@ phase3a_release: v0.1.0-beta.2
 phase3b_release: v0.1.0-beta.3
 phase4a_release: v0.1.0-beta.4
 target: Global AI Coding Agents (Vibe Coding / MCP)
-approx_tokens: ~3,850
+approx_tokens: ~4,500
 ---
 
 # Avocet Language Compact Specification
@@ -35,7 +35,7 @@ Avocet is a statically typed, natively compiled, heterogeneous language (CPU, WA
 | Immutable / Mutable | `let x = 10` / `let mut y = 0` | Immutable by default |
 | Destructuring | `let (a, b) = pair` / `let (x, (y, _)) = f()` | Tuple, name and `_` patterns, nested freely. A pattern that may not match (`Some(v)`, a variant, a literal) is `E4012`: use `match` |
 | Constant | `const MAX: u32 = 100` | Explicit type required |
-| Primitives | `i8..i64`, `u8..u64`, `f32`, `f64`, `bool`, `str` | UTF-8 strings. An integer literal must fit its type (`E4001`); `-` directly before a literal is part of it, so `-9223372036854775808` is `i64`'s minimum. `+ - * /`, negation and compound assignment on `i8`–`i32`/`u8`–`u32`, and conversions to them (`u8(n)`), trap with `E3021` when the result does not fit the type |
+| Primitives | `i8..i64`, `u8..u64`, `f32`, `f64`, `bool`, `str` | UTF-8 strings. An integer literal must fit its type (`E4001`); `-` directly before a literal is part of it, so `-9223372036854775808` is `i64`'s minimum. Integer arithmetic and conversions to narrower integers are range checked as specified below |
 | Collections | `[T]` (list), `{K: V}` (map), `(A, B)` (tuple) | `[1, 2]`, `{"a": 1}`, empty map `{:}`. A one-element tuple is `(T,)`; `(T)` is `T` in parentheses, as `(x)` is `x` |
 | Interpolation | `"val={x}, fmt={y:.2}"` | Native in string literals (`{{`/`}}` escapes); `{...}` may hold string literals (`"{xs.join(",")}"`) |
 | String escapes | `\n` `\r` `\t` `\0` `\"` `\'` `\\` `\{` `\}`, `\x41`, `\u{AC00}` | `\xHH` is ASCII only (`00`–`7F`); `\u{...}` takes 1–6 hex digits of a Unicode scalar value. Any other escape is `E1005`. `\0` is an ordinary character, but C sees a string end there (`as_c_str`) |
@@ -44,15 +44,56 @@ Avocet is a statically typed, natively compiled, heterogeneous language (CPU, WA
 | Lambda | `\|a, b\| a + b`, `\|\| expr`, `\|x\| { ... }` | Bidirectional type inference |
 | Function value | `fn(State, Msg) -> State`; `update`, `ident<i64>`, `ui.text<Msg>`, `Msg.Set`, `\|x\| x + k` | A function, a generic function with explicit type arguments, another module's public function, a tuple variant constructor or a lambda. Arguments, returns and captures can be any value type except `u64`; an indirect call follows the ownership rules of a direct call. Records (also generic ones), enum payloads, lists, maps, tuples and optionals store function values. A field holding one is called as `app.update(s, m)` or `(app.update)(s, m)`; a method named like a function value field of its type is `E4004`. Function values have no equality and cannot be printed |
 | Imports & Privacy | `use std.http` / `use std.json as j` | Cross-module access requires `pub` (`E4011`). When the CLI takes a `.avo` path directly, `use geo.shapes` resolves to `geo/shapes.avo` relative to the entry file's directory. The current manifest build resolves `use geo` to the dependency package's entry module. Qualify imported types with the module name or alias (`sh.Box`, `sh.Shape.Dot(p)`). An unresolved `use` is `E4002` |
-| Build & Run | `avocet build [--release]` / `avocet run [--release] [-- ARGS]` | Debug uses Cranelift AOT. Release uses MLIR and LLVM `-O3` for supported host programs, with a warning and Cranelift fallback when needed. |
+| Build & Run | `avocet build [--release]` / `avocet run [--release] [-- ARGS]` | Debug uses Cranelift AOT. Release compiles each host function it can lower with MLIR and LLVM `-O3` and the other functions with Cranelift, and links both into one executable. The build warns with the functions left to Cranelift and why, and reports `llvm-modules=i/m` (the modules LLVM compiled entirely, of all modules) and `llvm-fns=k/n`; when no function lowers, the whole program falls back to Cranelift with a warning. In a workspace each module gets its own LLVM object, and its LLVM functions call the functions and methods of other modules through the module ABI; a warning names a function left to Cranelift as `module.function`. |
 | Entry Point | `pub fn main()` / `pub fn main() -> i32` | No parameters: read arguments with `std.env.args()`. The returned `i32` is the exit status; `std.process.exit(code)` ends the process early |
 | API Signature | `pub extern fn read_text(path: str) -> Result<str, str>` | Top-level metadata declaration. `avocet doc` includes declarations marked `pub` |
-| Packages | `Avocet.toml`, `Avocet.lock`, `avocet pkg <init\|add\|lock\|tree>` | Local path & Git deps, multi-package workspaces, `[native]` C library settings ([manifest standard](manifest.md)) |
+| Packages | `Avocet.toml`, `Avocet.lock`, `avocet pkg <init\|add\|lock\|tree>` | Local path and Git dependencies, multi-package workspaces, and native C library settings |
 | Canonical Format | `avocet fmt <paths> [--check]` | Idempotent One-Obvious-Way AST formatter. Preserves one blank line between sibling statements, fields, and variants as a visual separator; collapses runs of blank lines to one |
+
+### Package and Workspace Manifests
+
+`Avocet.toml` uses a restricted TOML syntax: tables and dotted tables, double-quoted strings, arrays of strings, dependency inline tables, and `#` comments. Numbers, booleans, single-quoted strings, arrays of tables, and keys outside a table are invalid. A manifest contains `[package]`, `[workspace]`, or both; only `[dependencies]` and `[native]` are additionally accepted. `[native]` requires `[package]`, so it cannot appear in a workspace-only manifest.
+
+`Avocet.lock` is a deterministic generated lockfile for the resolved graph; each package entry records its name, version, source, optional Git revision, checksum, and dependencies. `avocet pkg lock` refreshes it.
+
+`[package]` requires `name`; `version` defaults to `"0.1.0"`, `edition` to `"2026"`, `entry` to `src/main.avo` or `src/lib.avo` when the former is absent, and `exports` to `[]`. The package name becomes its module name with hyphens changed to underscores. `entry` and exported submodule paths are resolved from the manifest and entry directories respectively. `[workspace].members` defaults to `[]`; each member has its own package manifest. `default-member` (also `default_member`) selects the member for `build` and `run` when `--package` is omitted. A root manifest containing both tables is itself a workspace member. `check` and `test` cover every member; dependencies are resolved but are not workspace members.
+
+Each `[dependencies]` value is a version string or a table containing `path`, `git`, and optionally `branch`, `tag`, or `rev`; the same fields may be written in `[dependencies.name]`. A dependency must specify `path` or `git`, and its manifest package name must match the dependency key. Git references prefer `rev`, then `tag`, then `branch`. Registry-only version dependencies are rejected until a registry is enabled. Dependency paths are relative to the declaring manifest; git checkouts live under `.avocet/deps/<name>` in the workspace. In a non-member dependency, native include, library and runtime paths must remain inside that package after resolution. Workspace members may use paths outside their package.
+
+`[native]` and `[native.windows]`, `[native.linux]`, `[native.macos]` accept `libs`, `lib-dirs`, `include-dirs`, and `runtime-files`. Paths are relative to the declaring manifest. The base and target-platform tables append values in order, dropping duplicates at their first position; `libs` replaces header-implied libraries when explicitly set. The target platform selects the platform table (`windows`, `linux`, `apple`/`darwin`/`macos`); `check`, `test`, and `run` use the host platform. Every resolved package contributes its settings transitively, with dependent packages ordered before their dependencies for static linking. Active `lib-dirs` and `include-dirs` must exist and active `runtime-files` must be files; non-member dependencies cannot point these paths outside their package. CLI `-l`, `-L`, and `-I` entries follow manifest entries; `-l` also replaces header-implied defaults. `build` copies runtime files beside its output; `run` and JIT runs search the configured library and runtime directories. Same-named runtime files from different packages must have identical contents. `wasm32-wasip2` has no native linking and diagnoses C imports. Unknown tables or keys, invalid types, missing paths and conflicting same-named runtime files are manifest errors.
+
+### Documentation Comments
+
+Documentation comments are `///` line comments and `/** ... */` block comments. A consecutive run attaches to the next declaration in the same lexical container when only whitespace separates them; blank lines are allowed, but an ordinary comment breaks attachment. `////` and `/***` include the extra marker in the documentation text. The comment is Markdown metadata and does not affect program behavior. `avocet fmt` preserves its form and places it immediately before the declaration. `avocet doc` includes documented public API descriptions in HTML and `llms.txt`; undocumented declarations still show their signatures. Generated HTML escapes raw HTML. Links and images activate only for relative URLs and `http`, `https`, or `mailto` schemes; other schemes remain text. `//!` and `/*! ... */` are ordinary comments, not module documentation.
+
+### Declaration Attributes
+
+> **Status:** implemented as specified in [RFC-0020](../rfcs/0020-language-attributes.md).
+
+An attribute is written as `@name` or `@name(key: value, ...)` on its own line before a declaration and its `pub`, `async`, or `extern` keyword. Documentation comments come first and stay attached across attributes. Names and keys are case-sensitive. Arguments are named only, in any order, and each value is a string literal without interpolation (ordinary escapes apply). Calls, names, and other expressions are not arguments. Only the built-in attributes below exist; there are no user-defined attributes and no conditional compilation.
+
+| Attribute | Arguments | Allowed on | Effect |
+| :--- | :--- | :--- | :--- |
+| `@inline` | none | functions and methods with a body, including `async fn` and trait implementation methods | Asks the compiler to prefer inlining. A hint only: it may be ignored and never changes results, evaluation order, ownership, traps, contracts, or ABI |
+| `@deprecated` | `since`, `replacement`, `note` (all optional) | functions, inherent methods, trait method declarations, `extern fn`, structs, enums, traits, `const` | Each use warns `W4025`. The declaration itself does not warn |
+| `@experimental` | `since`, `note` (all optional) | same as `@deprecated` | Each use warns `W4026`. No opt-in or feature flag is required |
+
+- `since` is a version of the package that owns the declaration (the toolchain version for the standard library). Only its format is checked, as for a package version; it is not compared with the current version.
+- Uses include calls, function values, type references (annotations, literals, variant paths, trait bounds, `impl ... for`), and `const` reads, in the same module, the same package, or another package. A `use ... as` alias reports the original declaration. Calling a trait method through an implementation or a generic bound reports the trait method's state, so trait implementation methods cannot carry `@deprecated` or `@experimental`. One use path reports at most one warning of each kind, listing every affected declaration with its location and arguments. Warnings never fail a build.
+- Both state attributes may appear on one declaration. Modules, fields, enum variants, parameters, locals, expressions, `use`, `impl`, and `test` take no attributes.
+- Errors: unknown attribute `E4020`, invalid argument (unknown key, non-string or interpolated value, malformed version, empty `()`) `E4021`, unsupported target `E4022`, duplicate attribute `E4023`, duplicate argument `E4024`. Malformed syntax uses the existing codes: a missing name or `:` is `E1021`, a missing value `E1023`, and an unclosed parenthesis `E1025`.
+- `avocet fmt` writes one attribute per line, sorted by name, with arguments in the order listed above; it keeps comments and does not remove duplicates.
+
+```avocet
+/// Parses a value.
+@deprecated(since: "0.2.0", replacement: "parse_fast", note: "Use the faster parser")
+@inline
+pub fn parse(input: str) -> Value { ... }
+```
 
 ### First-Line Shebang
 
-Avocet treats a line starting with `#!` at byte offset zero of an `.avo` source as a comment ending at LF, CRLF, or EOF. Leading whitespace, a UTF-8 BOM, or an earlier line leaves `#!` subject to normal lexical rules. The formatter keeps the line and its contents at the start of the file, and diagnostics use original source positions. Avocet tools leave the line's contents uninterpreted. The CLI entry point is `avocet run`. [Week 73 acceptance criteria](../milestone.md#동결-전-스크립팅-계약)
+Avocet treats a line starting with `#!` at byte offset zero of an `.avo` source as a comment ending at LF, CRLF, or EOF. Leading whitespace, a UTF-8 BOM, or an earlier line leaves `#!` subject to normal lexical rules. The formatter keeps the line and its contents at the start of the file, and diagnostics use original source positions. Avocet tools leave the line's contents uninterpreted. The CLI entry point is `avocet run`.
 
 ### Package Modules and Exports
 
@@ -140,13 +181,14 @@ while cond { ... }
 
 ### Core Library (`std.core`, `std.collections`, `std.arena`, `std.fs`, `std.path`, `std.time`, `std.env`, `std.io`, `std.process`)
 
-Built-in methods need no `use`. Every list method returns a new value; only `push` mutates. Closures passed to `map`/`filter`/... may capture locals but cannot `return` or use `?` (`E4015`). An unknown method is `E4008`, with a safe rename patch for common names from other languages (`length` → `len`, `to_uppercase` → `to_upper`).
+Built-in methods need no `use`. List `push`, `pop`, `insert`, `remove` and `clear` mutate their receiver with copy-on-write. `pop()` and `remove(index)` return `Some(value)` when an element is removed and `none` when the list is empty or the index is out of range. `insert(index, value)` accepts `0..=len` and traps outside that range. `clear()` returns unit. For 0.1.4, these mutation methods are required on Cranelift JIT, Cranelift Debug and AOT, and the actual LLVM Release backend. WASM support is not part of 0.1.4 and a WASM build reports `E4017` at the method call. Other list methods return new values. Closures passed to `map`/`filter`/... may capture locals but cannot `return` or use `?` (`E4015`). An unknown method is `E4008`, with a safe rename patch for common names from other languages (`length` → `len`, `to_uppercase` → `to_upper`).
 
 | Receiver | Methods |
 | :--- | :--- |
 | `str` | `len`, `is_empty`, `contains`, `starts_with`, `ends_with`, `find(s) -> i64?`, `trim`, `trim_start`, `trim_end`, `to_upper`, `to_lower`, `replace(from, to)`, `repeat(n)`, `split(sep) -> [str]`, `lines`, `chars`, `slice(start, end)` (byte offsets), `compare(s) -> i64`, `parse_int() -> i64?`, `parse_float() -> f64?`, `pad_left(width, fill)`, `pad_right(width, fill)`; `<`/`<=`/`>`/`>=` compare strings |
 | numbers | `to_str`, `abs`, `min(x)`, `max(x)`, `clamp(lo, hi)`; floats add `to_fixed(digits)` |
-| `[T]` | `len`, `is_empty`, `push`, `get(i) -> T?`, `first`, `last`, `contains`, `index_of -> i64?`, `slice(start, end)`, `concat`, `reversed`, `sorted` (numbers, `bool`, `str`), `sort_by(\|a, b\| a < b)` (stable), `sum`, `min`/`max -> T?`, `join(sep)` (`[str]`), `map`, `filter`, `any`, `all`, `count`, `find -> T?`, `fold(init, \|acc, x\| ...)` |
+| `[T]` | `len`, `is_empty`, `push`, `pop() -> T?`, `insert(index, value)`, `remove(index) -> T?`, `clear()`, `get(i) -> T?`, `first`, `last`, `contains`, `index_of -> i64?`, `slice(start, end)`, `concat`, `reversed`, `sorted` (numbers, `bool`, `str`), `sort_by(\|a, b\| a < b)` (stable), `sum`, `min`/`max -> T?`, `join(sep)` (`[str]`), `map`, `filter`, `any`, `all`, `count`, `find -> T?`, `fold(init, \|acc, x\| ...)` |
+| `{K: V}` | `contains(key) -> bool` checks key presence without reading or copying its value; `get(key) -> V?` returns an owned value when present and `none` otherwise; `remove(key) -> V?` removes and returns the owned value or `none`; `keys() -> [K]` returns owned keys in unspecified order |
 | `Pool<T>` | `Pool.new<T>()`, `Pool.with_capacity<T>(n)`, `insert(v) -> Id<T>`, `get(id) -> T?`, `set(id, v) -> bool`, `remove(id) -> T?`, `contains`, `len`, `is_empty`, `clear` |
 | `Id<T>` | Opaque handle with read-only `index` and `generation` (`u32`); constructed only by a pool; equality includes pool identity. Internally a 128-bit value containing a private `u64` pool identity and a packed `(generation << 32) \| index` word. `Id<T>?` is allocation-free and has the same size |
 | `std.fs` | `read_bytes`, `write_bytes`, `read_text`, `read_lines`, `write_text`, `write_new`, `append_text`, `exists`, `is_file`, `is_dir`, `create_dir` (with parents), `list_dir` (sorted), `file_size`, `modified_ms`, `copy`, `rename`, `rename_new`, `remove_file`, `remove_dir`, `remove_dir_all`, `temp_dir`, `current_dir`. Fallible calls return `Result<T, str>`; the error starts with a stable kind: `NotFound:`, `PermissionDenied:`, `AlreadyExists:`, `DirectoryNotEmpty:`, ... `write_text` and `rename` replace an existing target; `write_new` and `rename_new` preserve an existing destination and return `AlreadyExists:` |
@@ -194,8 +236,6 @@ Both limits must be positive. The timeout is in milliseconds and covers the chil
 
 `ProcessOutput.exit_code` carries the normal exit status, including nonzero status, and `signal` is zero. For Unix signal termination, `signal` carries the signal number and `exit_code` is zero. Start and I/O failures return errors with a kind prefix. Output overflow uses `FileTooLarge`, timeout uses `TimedOut`, and cancellation uses `Interrupted`. On I/O failure, overflow, timeout, or cancellation, the runtime terminates and waits for the direct child before returning. `wasm32-wasip2` diagnoses subprocess execution as unavailable.
 
-[Acceptance criteria](../milestone.md#동결-전-스크립팅-계약)
-
 ### JSON (`std.json`)
 
 `encode<T: Serialize>(value: T) -> str` and `decode<T: Deserialize>(text: str) -> Result<T, JsonError>` use type layouts resolved at compile time. `encode` infers `T`, and `decode<T>` takes an explicit type. The compiler derives both marker traits from the type's structure. Generic functions can use these markers as bounds, for example `fn to_json<T: json.Serialize>(value: T) -> str` after `use std.json`.
@@ -240,7 +280,7 @@ Avocet uses **Mutable Value Semantics (MVS)** and compiler-managed **Perceus** r
 6. **Closures:** A closure passed inline to a collection adapter runs during the call and can access the enclosing function's locals. Inline `std.par` closures must be pure. A first-class closure can be stored, passed or returned. It captures a snapshot of each immutable binding when created, sharing heap values through Perceus; records, enums, tuples, optionals, results and lists of them are released with the closure. It cannot capture a `mut` binding or a scope capability. Copy-on-write preserves previously captured snapshots and prevents an update from forming an ownership cycle.
 7. **Foreign boundary:** A native `py.Object` wrapper owns one Python reference. Its last Perceus release calls `Py_DecRef` with the GIL held. C handles are released with `defer ffi { ... }`. A value crossing the boundary is either a copy or a borrow pinned for the call or view. Updating a pinned value copies it first.
 
-Native maps accept `i64`, `bool`, and `str` keys. Duplicate literal keys keep their last value. `m[key]` reads a value and traps when the key is absent. Assignment to a mutable map entry inserts or replaces the value using copy-on-write. `m.len` counts entries.
+Native maps accept `i64`, `bool`, and `str` keys. Duplicate literal keys keep their last value. `m[key]` reads a value and traps when the key is absent. `m.contains(key)` returns whether the key exists; an empty map therefore returns `false` for every key. `m.get(key)` returns an owned `Some(value)` when present and `none` when absent, without trapping. `m.remove(key)` requires a mutable map, removes the entry using copy-on-write, and moves its value into `Some(value)`; an absent key leaves the map unchanged and returns `none`. `m.keys()` returns an owned list of keys with no order guarantee; sort the list when deterministic order is needed. Native `for (key, value) in map` evaluates the source once and visits each entry in its retained snapshot exactly once. Its visit order is unspecified. Mutating the source binding uses copy-on-write and does not change the entries visited by that loop. Map iteration is not supported on `wasm32-wasip2` and produces `E4017` at the iterable expression. Assignment to a mutable map entry inserts or replaces the value using copy-on-write. `m.len` counts entries.
 
 ---
 
@@ -261,13 +301,23 @@ pub fn read_port(path: str) -> Result<i32, AppError> {
 
 ---
 
+### Arithmetic, Bitwise Operations, and Numeric Methods
+
+The rules in this section are the language contract for checked integer arithmetic, bitwise operators, shifts, and numeric methods. Scalar floating-point comparisons follow [RFC-0022](../rfcs/0022-unified-numeric-operations-and-arithmetic-semantics.md); structural equality recursively applies them under [RFC-0019](../rfcs/0019-structural-value-comparison.md).
+
 ## 5. Contracts & Inline Tests
 
 - `requires <expr>`: Precondition proven by caller (also used by MLIR to eliminate bounds checks).
 - `ensures <expr>`: Postcondition. Reference entry values with `old(expr)` and return value with `result`.
+- List reads and writes evaluate the receiver and index once in order and require `0 <= i < xs.len()`. A write then evaluates its RHS once. A violation established by the front end is a compile error; otherwise the access traps with `E3023` (`index_out_of_bounds`) before loading or storing an element. Reads and writes provide the same diagnostic code, index, length, and original bracket location. Only proven safe checks may be eliminated. `xs.get(i)` returns `Some(value)` in range and `none` otherwise, including for negative indices. This rule does not change slices or map lookups.
 - `invariant <expr>`: Checked when a native program constructs the struct or assigns directly to one of its fields, including assignments inside methods. A violation raises `E3014`.
-- Integer `/`, `%` and `/=` raise `E3020` for a zero divisor in native code.
-- Arithmetic on a sized integer narrower than 64 bits (`i8`–`i32`, `u8`–`u32`) and a conversion to one raise `E3021` (`integer_overflow`) when the result is outside the type's range.
+- Integer `+`, `-`, `*`, `/`, `%` and corresponding compound assignments, plus unary negation for signed integers, raise `E3021` (`integer_overflow`) when the mathematical result is outside the declared type's range, for every supported signed and unsigned width. A conversion to a narrower integer raises `E3021` when the value does not fit the destination range. Dividing the signed minimum by `-1` raises `E3021`; its remainder with `-1` is `0`. Division and remainder by zero raise `E3020`.
+- Integer bitwise `~`, `&`, `^`, `|`, `<<`, and `>>` operate at the left operand's declared width. `>>` is arithmetic for signed values and logical for unsigned values. Shift counts accept any integer type and are evaluated once; a negative count or one greater than or equal to the left operand's width traps with `E3024` (`invalid_shift_count`) before shifting. The diagnostic includes operand type, width, count type and value, and points to the shift operator. Their compound assignments follow the same checks. Binary operators are left associative; shifts bind tighter than addition, bitwise `&`, `^`, and `|` bind successively less tightly than shifts, and all three bind tighter than comparisons. Unary `~` binds with unary `-` and `not`.
+- Numeric methods are `to_str`, `abs`, `min`, `max`, and `clamp`; only `f32` and `f64` support `to_fixed`. Floating `abs` maps either zero to positive zero. Floating `min` and `max` propagate NaN; when both operands are zero, `min` returns negative zero and `max` returns positive zero regardless of operand order. `clamp(lo, hi)` evaluates receiver, `lo`, and `hi` once in that order; its bounds must be non-NaN and satisfy `lo <= hi`, otherwise it traps with `E3025` (`invalid_clamp_bounds`). A NaN receiver is returned after valid bounds are checked.
+- The same integer checks apply when evaluating module and local `const` initializers, including invalid shift counts. Invalid `clamp` bounds in a constant initializer are reported as `E3025` at compile time; valid bounds use the same clamping and NaN receiver rules as runtime evaluation. The compiler reports the failing operator or call location.
+  These checks apply to every signed and unsigned integer width and to module and local `const` initializers. The compiler must preserve them in native and WebAssembly code, including when lowering or optimizing an expression; a backend without checked arithmetic support rejects the affected code instead of wrapping silently.
+- Numeric scalar comparisons use the IEEE 754 rules specified by [RFC-0022](../rfcs/0022-unified-numeric-operations-and-arithmetic-semantics.md): `NaN != NaN`, `+0.0 == -0.0`, and any ordered comparison involving NaN is false. Structural equality recursively applies the scalar equality of each active member or element, as specified by [RFC-0019](../rfcs/0019-structural-value-comparison.md). Thus a composite containing NaN is unequal to itself, including when both operands share an object, address, or COW storage; `!=` is the complement of `==`. A compiler may elide comparison only after proving semantic equality for the relevant type and values.
+- C calling a retained callback after its `release()` raises `E3022` (`callback_released`) (§7.1).
 - `test "<name>" { ... }`: Co-located unit tests using `assert <expr>`. A test that does not compile (an error inside its block, or a construct code generation does not support) fails alone with its diagnostic; the other tests still run. An error outside every test stops the run.
 
 ```avocet
@@ -302,7 +352,7 @@ The native backend generates coroutine frames for supported word-sized values, i
 - `defer <expr|block>` runs in LIFO order on scope exit (normal return, `?` error propagation, or task cancellation).
 - `task.timeout(ms, || ...)` cancels and joins its callback on expiry. Native fallible callbacks use `str` or an enum with a `Timeout(str)` variant as their error type.
 - `std.fs.read_text_async(path)` and `std.fs.write_text_async(path, text)` perform blocking filesystem operations on the native worker pool and preserve the corresponding synchronous functions' `Result` types. WASI builds diagnose both async entry points as unavailable.
-- Native `std.net` provides TCP and TLS listeners and streams. Native `std.http` provides HTTP/1.1 and HTTP/2 clients and servers. Socket waits participate in task cancellation and fallible operations return `Result<T, str>`. `http.request_bytes(method, url, headers, bytes)` and `http.respond_bytes(request, status, headers, bytes)` exchange buffered `[u8]` bodies. Headers are repeated name/value pairs of type `[(str, str)]`. The binary client returns status, headers, and body. On accepted requests, `http.headers` reads headers and `http.body_bytes` reads raw bytes. `http.body(request) -> Result<str, str>` reports invalid UTF-8 as `InvalidData`. See the [networking API](../../stdlib/std/network.md).
+- Native `std.net` provides asynchronous TCP/TLS `connect`, `connect_tls`, `accept`, `read`, and `write`, plus `listen`, `listen_tls`, and `address`; fallible calls return `Result<_, str>`. Native `std.http` provides HTTP/1.1 and HTTP/2 client/server APIs: `get_text`, `request(method, url, body)`, `request_with_options`, and binary `request_bytes` variants; server calls include `listen`, `listen_tls`, `accept`, `address`, request accessors `method`, `target`, `protocol`, `headers`, `body`, `body_bytes`, and `respond` variants. Text requests return `(status, body)`; binary requests return `Result<(i64, [(str, str)], [u8]), str>`. The options forms accept a CA file and an HTTP/2 prior-knowledge flag. Invalid UTF-8 in `body` is an error; `body_bytes` preserves raw bytes. Socket waits participate in task cancellation. These native networking APIs are unavailable on WebAssembly targets without native networking support.
 
 ```avocet
 pub async fn fetch_pair(u1: str, u2: str) -> Result<(str, str), str> {
@@ -344,9 +394,9 @@ pub fn scale_add(a: [f32], b: [f32], alpha: f32) -> [f32]
 
 ### Current backend limitations
 
-Native `check` reports `E4017` for unsupported map and closure layouts, mutable closure captures, and unsupported async execution constructs. Map values support word-sized scalars, strings, scalar and string lists, native maps, callable values, and Python handles. Closure environments also support native records, tuples, enums, optionals, results, and lists of them. The `E4017` message names the unsupported value or operation, points at it and names the target. Function values are not yet supported on `wasm32-wasip2`: a build reports `E4017` at each function value it creates or calls, before emission. Map iteration remains outside native code generation. Collection adapters and inline `std.par` kernels support their documented lambda forms. `await` outside an async function or block is `E4018`. Core WebAssembly supports scalar function exports. Unsupported target operations fail the build.
+For the native host target, `check`, `run`, and `build` report `E4017` for unsupported map and closure layouts, mutable closure captures, and unsupported async execution constructs. Map values support word-sized scalars, strings, scalar and string lists, native maps, callable values, Python handles, optional strings, optional native records, and 128-bit `Id<T>` values. Closure environments also support native records, tuples, enums, optionals, results, and lists of them. The `E4017` message names the unsupported value or operation, points at it and names the target. Function values are not yet supported on `wasm32-wasip2`: a build reports `E4017` at each function value it creates or calls, before emission. Map iteration remains outside native code generation. Collection adapters and inline `std.par` kernels support their documented lambda forms. `await` outside an async function or block is `E4018`. Core WebAssembly supports scalar function exports. Unsupported target operations fail the build.
 
-With `AVOCET_STRICT_ALLOC_AUDIT=1`, `avocet check` reports heap-using bodies selected for the tree emitter. It emits `E4017` when the body has a `u64` binding or return type and `W4019` for other tree bodies with heap values. The warning preserves execution through the existing backend.
+For the native host, `check`, `run` and `build` perform ownership-aware CFG selection for all concrete functions, methods and test bodies. A rejected body is an `E4017` error regardless of `AVOCET_STRICT_ALLOC_AUDIT`. The ownership-aware path supports `u64` locals, parameters, and return values alongside heap values.
 
 ## 7. Zero-Cost C & Python FFI
 
@@ -357,14 +407,47 @@ Import C headers directly—no manual `extern "C"` wrappers required.
 - Wrap raw C calls in `ffi { ... }`. Avocet automatically pins passed buffers (`flags.pinned = 1`) for the duration of the call.
 - **Null check mandatory (`E6022`):** C pointers map to `ffi.Ptr<T>?`. Unwrap with `?` or `??`.
 - **Non-escaping views (`E6010`):** Foreign memory wrapped in `ffi.View<T>` cannot be stored in structs or returned. Call `.to_owned()` to copy into Avocet heap memory.
-- **Synchronous callbacks:** A C function declared as `int64_t invoke(int64_t (*callback)(void *, int64_t), void *context, int64_t value)` accepts `ffi { c.invoke(closure, value) }` for a `fn(i64) -> i64` value. Avocet provides the context and pins captured strings and lists during the call. C must call back on the calling thread before returning and must not retain the callback or context. Python accepts ordinary converted arguments and does not receive an owning reference to an Avocet closure.
+- **Callbacks (Week 92, FFI-7):** a function pointer parameter takes an Avocet function value (a function, lambda or other function value) if the API passes a `void *` user data with it. The API's user data is the `void *` parameter right after the callback, otherwise the one right before; Avocet fills it, so it is not an argument. A callback without one is `E4001`.
+  - The callback receives the user data in its first parameter if that is a `void *`, otherwise in its last. If both are `void *`, `check` reports `E4001` and asks for the position: `ffi.callback(f, user_data: N)`, where `N` counts the callback's C parameters from 0.
+  - The Avocet type of the callback is its other parameters and its return: C integers except `uint64_t`/`size_t`, `bool`, `float`, `double` and pointers (`ffi.Ptr<T>?`); `void` returns `()`. `int32_t (*)(void *ud, int32_t x)` takes a `fn(i32) -> i32`. Another parameter type is `E4001`, naming it. `avocet_query_symbol` shows this type.
+  - A function value passed directly is a synchronous callback. C calls it on the calling thread before it returns and must not keep it. Captured strings and lists stay pinned during the call.
+  - Pass `none` for an optional callback; C receives `NULL` for it and its user data.
+  - The target of a callback must compile on the native path (`E4017` otherwise).
+- **Retained callbacks (Week 92, FFI-8, D3):** `let cb = ffi.callback(f)` returns an `ffi.Callback<F>` that owns `f`, for an API that keeps the callback (an event handler). Release it with `defer cb.release()` (`W6030` otherwise); passing it to C does not hand over the release. `ffi.callback(f, user_data: N)` written inline as a C argument is synchronous and needs no release.
+  - C receives a handle (a slot and generation in a runtime table) as the user data, not the function itself. After `release()`, a call from C traps with `E3022` (`callback_released`), pointing at the `ffi.callback` that created it. Releasing twice does nothing.
+  - A retained callback runs only on the thread that created it. A call on that thread runs at once. A call from another C thread copies its arguments into the creating thread's queue; `ffi.poll_callbacks()` runs the queued calls in arrival order and returns how many it ran (`i64`). `release()` first runs the calls queued for that callback.
+  - A void callback called from another thread returns to C at once. A callback that returns a value blocks the calling C thread until the creating thread polls and the result is ready. If the creating thread waits for that C thread (joins it, or waits on a lock it holds) without polling, or has exited, both threads deadlock.
+  - A trap inside a callback does not unwind through C frames. A built program reports it and exits with code 101 at once. Under `test`, the callback returns zero to C, and the trap is reported once the C function returns to Avocet.
+  - Limits: callbacks cannot take or return structs by value or `uint64_t`/`size_t`. Since Week 95, a Release build compiles the functions that create, pass, poll or release callbacks with LLVM.
+- **Python callbacks:** Python accepts ordinary converted arguments and does not receive an owning reference to an Avocet closure.
 - **Resource cleanup (`W6030`):** Always pair C handle creators (`*_open`, `*_create`, `malloc`) with `defer ffi { ... }`.
 - **Async/long-lived C pointers:** Use `let guard = ffi.pin(buf)` (`ffi.PinGuard<T>`) when C retains a pointer past the call boundary. Release it with `defer guard.release()` (`W6030` otherwise).
 - **Pinning rules (RFC-0004):** (1) arguments of a foreign call are pinned for the call and their `drop` is delayed until after it; (2) a pinned object is never FBIP-reused or freed in place — a re-entrant mutation copies it first (CoW) and the old buffer is freed at the final unpin; (3) `ffi.View<T>` is second-class (no struct field, return, or `Ok`/`Some` payload); (4) `ffi.pin` guards outlive the call until `release()`.
 - **Diverging `return` expression:** `return [expr]` may appear where a value is expected, e.g. `let p = ffi { c.getenv(k.as_c_str()) } ?? return none` — the `E6022` auto-patch emits exactly this guard.
 - **Header projection (Week 42):** `use c` scans prototypes, `typedef` chains, integer `#define`s / enumerators (`sqlite.SQLITE_ROW` folds to an `i32` literal) and `c_layout` structs (`p.field` reads a scalar or pointer field through `ffi.Ptr<S>`; pointer fields are `ffi.Ptr<T>?`). `long` / `size_t` follow the target data model (LP64 / LLP64 / ILP32). Pass `none` for an optional C pointer argument (`NULL`).
-- **Codegen & linking:** calls use the platform C ABI with no generated wrapper. `ffi.Ptr<T>?` is a raw pointer (`0` = `none`); `s.as_c_str()` is zero-copy (strings are NUL-terminated; literals point into static data). The library defaults to the header stem (`sqlite3.h` → `-lsqlite3`). A package declares its C libraries in the `[native]` table of its `Avocet.toml` ([manifest standard](manifest.md) §5): `libs` replaces the header default of that package's imports, `include-dirs` and `lib-dirs` add search paths, and `runtime-files` are copied next to built executables. These settings reach every dependent application, transitively, with each path relative to the declaring manifest and the table of the target platform merged in. `avocet build|run|test -l <lib> -L <dir>` and `-I <dir>` (or `AVOCET_C_INCLUDE_PATH`) are appended after the manifest settings; `-l` also replaces every header default. Not yet supported in codegen: variadic functions, structs passed by value, and passing Avocet lists to C.
-- **MCP:** `avocet_query_symbol("c:sqlite3.h:sqlite3_open")` returns the C prototype, the projected Avocet signature, nullability, and the paired `defer` release. `c::sqlite3.h::sqlite3_open` (and `py::numpy::mean`) is accepted as the same query.
+- **Codegen & linking:** calls use the platform C ABI with no generated wrapper. `ffi.Ptr<T>?` is a raw pointer (`0` = `none`); `s.as_c_str()` is zero-copy (strings are NUL-terminated; literals point into static data). C libraries, header lookup, target-specific paths, transitive settings and CLI overrides follow the `[native]` manifest rules above. Calling a variadic C function is `E4001` in `check`. So is calling a C++ declaration (inside a `namespace` or `extern "C++"`, a template, or a function with a reference parameter); call it through an `extern "C"` wrapper.
+- **Lists (Week 91, D4):** a parameter that points to a C scalar (`bool`, a `char`-sized or wider integer, `float`, `double`) takes an Avocet list of exactly the matching element type. `const int32_t *` projects to `[i32]`, and `int32_t *` projects to `mut [i32]`, written like an Avocet `mut` parameter. A `mut [T]` argument follows the `mut` parameter rules:
+  - Only a `let mut` local can be passed (`E2042`).
+  - The same variable cannot fill two `mut` arguments (`E2041`).
+  - The list is made unique (CoW) before the call, so other references keep their old values.
+
+  The list is pinned for the call, and C receives a pointer to its elements without a copy. C may read elements within the length and, for `mut [T]`, write them, but it cannot resize the list. The caller passes the length through the API's own length parameter. Other rules:
+  - A wrong element type (`[i64]` for `const int32_t *`) is `E4001`.
+  - An empty list passes a non-null pointer that C must not dereference.
+  - Plain `char *` remains a C string (`s.as_c_str()`) and also accepts `[i8]`/`[u8]`.
+  - `void *` accepts a list of any C scalar.
+  - Lists store `i8`/`u8`/`bool`, `i16`/`u16` and `i32`/`u32`/`f32` elements at their natural size (1, 2 and 4 bytes).
+  - To keep a buffer past the call, pin it with `ffi.pin`. A later Avocet update then copies the list, and C keeps the pinned buffer.
+- **Structs by value (Week 91):** a `c_layout` struct can be passed to and returned from C by value if its fields are C scalars, pointers, or nested structs of the same kind. It is built with a struct literal of its projected name (`fd.Vec2i { x: 1, y: 2 }`), and its fields are read like record fields; pointer fields are `ffi.Ptr<T>?`. Calls follow each platform's aggregate rules:
+
+  | Platform | Rules |
+  | :--- | :--- |
+  | Windows x64 | 1-, 2-, 4- and 8-byte structs go in a register; other structs go by reference to a copy. Larger returns come back through a hidden pointer. |
+  | System V x86-64 | Eightbyte INTEGER/SSE classification. A struct goes in memory if it is over 16 bytes or registers run out. |
+  | AArch64 AAPCS64 | Homogeneous float aggregates go in `v` registers and other structs up to 16 bytes in `x` registers; larger structs go by reference. Larger returns come back through `x8`. |
+
+  A struct with a bitfield, a union member, a fixed-length array or a function pointer field, or an opaque struct, cannot be constructed (`E4002`) or passed by value (`E4001`), and the diagnostic names the field. Since Week 95, a Release build compiles the functions that pass C scalars and lists to C with LLVM. Since Week 96, it also compiles the functions that pass or return structs by value or hold `ffi.Ptr` values with LLVM. Both backends apply the rules in the table above from one shared implementation (`avocet-abi`), so Debug and Release builds pass a struct the same way. Since Week 97, so are the functions that hold `ffi.View` or `ffi.PinGuard` values.
+- **MCP:** `avocet_query_symbol("c:sqlite3.h:sqlite3_open")` returns the C prototype, the projected Avocet signature (lists, structs and callbacks included, without the hidden user-data parameter), nullability, and the paired `defer` release. A variadic function carries an `unsupported` reason, and a C++ declaration answers as `cpp_function` with its reason. `c::sqlite3.h::sqlite3_open` (and `py::numpy::mean`) is accepted as the same query.
 
 ```avocet
 use c "sqlite3.h" as sqlite
@@ -384,8 +467,8 @@ pub fn sqlite_ver(path: str) -> Result<str, DbError> {
 
 Calls CPython in-process via C-API. All Python exceptions map to `Result<T, PyError>` (propagate with `?`).
 
-- **CPU buffers.** `py.as_buffer(data)?` exports a read-only, zero-copy PEP 3118 view of a numeric or boolean list. `py.as_writable_buffer(data)?` exports a contiguous writable snapshot with each element stored at the width of its original type. Python can retain and modify the snapshot independently of the Avocet list. Both functions return `Result<py.Object, PyError>`. [Writable buffer example](../examples/ffi/writable_buffer.avo)
-- **DLPack tensors.** `py.to_dlpack(data)?` creates an owned CPU tensor from a numeric list, regardless of the compute backend. `py.from_dlpack(value)?` returns a one-shot provider over the original CPU or CUDA allocation. `py.dlpack_to_list(value)?` materializes a dense one-dimensional tensor as a host list. Use `std.tensor.Tensor<T>` for shaped tensors, broadcasting, matrix multiplication, and explicit CUDA placement. [Tensor API](../../stdlib/std/tensor.md)
+- **CPU buffers.** `py.as_buffer(data)?` exports a read-only, zero-copy PEP 3118 view of a numeric or boolean list. `py.as_writable_buffer(data)?` exports a contiguous writable snapshot with each element stored at the width of its original type. Python can retain and modify the snapshot independently of the Avocet list. Both functions return `Result<py.Object, PyError>`. [Writable buffer example](../../examples/ffi/writable_buffer.avo)
+- **DLPack and tensors.** `py.to_dlpack(data)?` creates a DLPack object backed by owned CPU storage copied from a numeric list. `py.from_dlpack(value)?` imports a one-shot provider sharing the original CPU or CUDA storage; `py.dlpack_to_list(value)?` copies a supported dense one-dimensional tensor into a host list. `std.tensor.from_list<T>(values, shape) -> Result<Tensor<T>, str>` creates a shaped tensor and `std.tensor.from_dlpack<T>(value) -> Result<Tensor<T>, PyError>` imports a DLPack object as `Tensor<T>`. `Tensor<T>` exposes `shape`, `device_type`, `device_id`, `to_list`, `to_cpu`, `to_cuda(ordinal)`, `add(rhs)`, `matmul(rhs)`, and `to_dlpack`; fallible operations return `Result`. `add` requires compatible shapes and element types; `matmul` requires compatible matrix dimensions. CUDA placement is explicit, and DLPack exchange preserves the underlying device allocation where supported.
 - **Thread Isolation:** Never send raw `py.Object` directly across `task.scope` `spawn` boundaries; convert to Avocet value types or wrap with `py.Shared<T>`.
 - **Stub typing (Week 43):** `use py "m"` reads the module's `.pyi` stubs: next to the file, `-I` dirs, `AVOCET_PY_STUB_PATH`, then the host interpreter's `sys.path`, so packages that ship stubs (NumPy) work as installed. Overloads, PEP 695 generics and re-exports (`from numpy._core.fromnumeric import mean`) are followed. Every call and attribute read (`math.pi?`) returns `Result<T, PyError>`. `T` comes from the stub (`float` → `f64`, `int` → `i64`, `bool`, `str`, `None` → `()`, `list[float]` → `[f64]`); when the stub gives no single type, the context picks it (`let m: f32 = np.mean(a)?`); otherwise it is `py.Object`. Diagnostics: `E4002` (name not in the stub), `E4003` (positional arity), `E4001` (argument type or not convertible). Modules without stubs are called dynamically.
 - **Values:** arguments convert from their static Avocet types: numbers, `bool`, `str`, lists of those (copied into Python lists), and `py.Object`. `py.Object` methods: `attr(name)`, `to_f64()`, `to_f32()`, `to_i64()`, `to_bool()`, `to_str()`, `to_f64_list()`, `to_i64_list()`, `len()`, each returning `Result<_, PyError>`. `PyError` has `type_name()` and `message()`. Built-ins: `py.as_buffer(xs)`, `py.eval(src)`, `py.available()`, `py.free_threaded()`, `py.version()`.
@@ -435,6 +518,7 @@ pub fn torch_gelu(data: [f32]) -> Result<py.Object, PyError> {
 | `", ".join(xs)` / `xs.sort()` / `s.length()` | `xs.join(", ")` / `xs.sorted()` / `s.len` | `E4008` (rename patch where safe) |
 | `return` / `?` inside a `map`/`filter` closure | Use a `for` loop | `E4015` closure control flow |
 | Deleting `requires`/`invariant` to pass | Add caller guard or fix logic | `W9001` contract weakened |
+| `#[inline]` / `#[cfg(...)]` / `@cfg(...)` | `@inline`; keep platform differences in `std`, HAL, or packages | `E1001` for `#`; `E4020` for unknown attributes. No conditional compilation |
 
 ---
 

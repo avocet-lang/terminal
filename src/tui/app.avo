@@ -7,11 +7,13 @@ use terminal
 use tui.buffer as buffer
 use tui.widget as widget
 
+/// Result returned by an MVU `update` step.
 pub enum Transition<State> {
     Continue(State)
     Exit(State)
 }
 
+/// Runtime configuration for a managed TUI `Session`.
 pub struct AppConfig {
     pub alternate_screen: bool = true
     pub mouse_capture: bool = true
@@ -22,6 +24,7 @@ pub struct AppConfig {
     invariant tick_rate_ms > 0
 }
 
+/// Declarative MVU application descriptor (used by `extern` runner declarations).
 pub struct App<State, Msg> {
     pub init: State
     pub update: fn(State, Msg) -> Transition<State>
@@ -31,12 +34,14 @@ pub struct App<State, Msg> {
     pub config: AppConfig = AppConfig {}
 }
 
+/// Immediate-mode frame buffer and optional hardware cursor position.
 pub struct Frame {
     pub area: geometry.Rect
     pub buffer: buffer.Buffer
     pub cursor: geometry.Position? = none
 }
 
+/// Active TUI session owning the terminal handle and double buffers.
 pub struct Session {
     term: terminal.Terminal
     config: AppConfig
@@ -83,6 +88,7 @@ fn is_left_click_pos(ev: event.Event) -> geometry.Position? {
 }
 
 // ---------- Session-based TUI Runtime (native-compiled MVU & Immediate modes) ----------
+/// Starts a new TUI `Session` with the given configuration. Pair with `defer app.end(sess)`.
 pub fn begin(config: AppConfig = AppConfig {}) -> Result<Session, error.TerminalError> {
     let term = terminal.open_with_config(to_terminal_config(config))?
     let sz = terminal.size(term)?
@@ -90,6 +96,7 @@ pub fn begin(config: AppConfig = AppConfig {}) -> Result<Session, error.Terminal
     return Ok(Session { term: term, config: config, area: area, prev: buffer.new_buffer(area), curr: buffer.new_buffer(area), cursor_visible: false, last_diff_cells: 0 })
 }
 
+/// Restores terminal state and ends the TUI `Session`. Safe to call multiple times.
 pub fn end(session: mut Session) {
     let mut t = session.term
     terminal.restore(t)
@@ -97,18 +104,22 @@ pub fn end(session: mut Session) {
     session.cursor_visible = false
 }
 
+/// Returns the current drawable terminal `Rect` for `session`.
 pub fn area(session: Session) -> geometry.Rect {
     return session.area
 }
 
+/// Returns the number of cells emitted during the last diff render.
 pub fn last_diff_count(session: Session) -> i64 {
     return session.last_diff_cells
 }
 
+/// Creates a blank immediate-mode `Frame` sized to `session.area`.
 pub fn new_frame(session: Session) -> Frame {
     return Frame { area: session.area, buffer: buffer.new_buffer(session.area), cursor: none }
 }
 
+/// Renders a declarative widget tree using double-buffered diff output and cursor placement.
 pub fn render_tree<Msg>(session: mut Session, tree: widget.Node<Msg>) -> Result<widget.RenderResult, error.TerminalError> {
     let mut curr = session.curr
     let mut t = session.term
@@ -130,6 +141,7 @@ pub fn render_tree<Msg>(session: mut Session, tree: widget.Node<Msg>) -> Result<
     return Ok(rr)
 }
 
+/// Flushes an immediate-mode `Frame` using double-buffered diff output and cursor placement.
 pub fn render_frame(session: mut Session, frame: Frame) -> Result<(), error.TerminalError> {
     let mut t = session.term
     let mut vis = session.cursor_visible
@@ -147,6 +159,7 @@ pub fn render_frame(session: mut Session, frame: Frame) -> Result<(), error.Term
     return Ok(())
 }
 
+/// Polls for the next event up to `config.tick_rate_ms`, resizing internal buffers on `Resize`.
 pub fn next_event(session: mut Session) -> Result<event.Event?, error.TerminalError> {
     let mut t = session.term
     let polled = event.poll(t, session.config.tick_rate_ms)?
@@ -178,10 +191,22 @@ pub fn next_event(session: mut Session) -> Result<event.Event?, error.TerminalEr
     }
 }
 
+/// Dispatches a left mouse click event to the corresponding declarative widget message.
 pub fn dispatch_click<Msg>(session: Session, tree: widget.Node<Msg>, ev: event.Event) -> Msg? {
     match is_left_click_pos(ev) {
         Some(pos) => return widget.hit_message<Msg>(session.area, tree, pos)
         none => return none
+    }
+}
+
+/// Moves focus in `order` to the topmost `HitRegion` containing a left mouse click.
+pub fn dispatch_focus(hits: [widget.HitRegion], order: widget.FocusOrder, ev: event.Event) -> widget.FocusOrder {
+    match is_left_click_pos(ev) {
+        Some(pos) => match widget.hit_test(hits, pos) {
+            Some(id) => return widget.focus_set(order, id)
+            none => return order
+        }
+        none => return order
     }
 }
 
@@ -190,12 +215,16 @@ pub fn dispatch_click<Msg>(session: Session, tree: widget.Node<Msg>, ev: event.E
 // `Frame`, `Node<Msg>`) and for package-module async poll frames with FFI calls.
 // Use `begin` / `defer end` / `render_tree` / `render_frame` / `next_event` / `dispatch_click`
 // for full native-compiled MVU and immediate-mode applications.
+/// Runs a synchronous MVU application loop (currently `extern` due to Avocet `E4017`).
 pub extern fn run<State, Msg>(app: App<State, Msg>) -> Result<State, error.TerminalError>
 
+/// Runs an asynchronous MVU application loop (currently `extern` due to Avocet `E4017`).
 pub extern async fn run_async<State, Msg>(app: App<State, Msg>) -> Result<State, error.TerminalError>
 
+/// Runs a synchronous immediate-mode loop (currently `extern` due to Avocet `E4017`).
 pub extern fn run_immediate<State>(initial: State, config: AppConfig, draw: fn(State, Frame) -> Frame, on_event: fn(State, event.Event) -> Transition<State>) -> Result<State, error.TerminalError>
 
+/// Runs an asynchronous immediate-mode loop (currently `extern` due to Avocet `E4017`).
 pub extern async fn run_immediate_async<State>(initial: State, config: AppConfig, draw: fn(State, Frame) -> Frame, on_event: fn(State, event.Event) -> Transition<State>) -> Result<State, error.TerminalError>
 
 enum CounterMsg {
@@ -237,5 +266,13 @@ test "MVU transitions, declarative tree rendering, and click dispatch" {
     assert match hit {
         Some(CounterMsg.Inc) => true
         _ => false
+    }
+
+    let order = widget.FocusOrder { ids: [widget.FocusId { id: "a" }, widget.FocusId { id: "b" }], active: Some(widget.FocusId { id: "a" }) }
+    let hits = [widget.HitRegion { id: widget.FocusId { id: "a" }, area: geometry.rect(0, 0, 10, 1) }, widget.HitRegion { id: widget.FocusId { id: "b" }, area: geometry.rect(0, 1, 10, 1) }]
+    let next_order = dispatch_focus(hits, order, click_ev)
+    assert match next_order.active {
+        Some(f) => f.id == "b"
+        none => false
     }
 }

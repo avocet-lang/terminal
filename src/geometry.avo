@@ -1,16 +1,19 @@
 // Shared 2D geometry primitives for terminal coordinates and TUI layout.
+/// Zero-based terminal cell coordinate `(col, row)`.
 pub struct Position {
     pub col: i64 = 0
     pub row: i64 = 0
     invariant col >= 0 and row >= 0
 }
 
+/// Terminal dimensions in character cells `(cols, rows)`.
 pub struct Size {
     pub cols: i64 = 0
     pub rows: i64 = 0
     invariant cols >= 0 and rows >= 0
 }
 
+/// Zero-based half-open rectangle `[x, x + width) × [y, y + height)`.
 pub struct Rect {
     pub x: i64 = 0
     pub y: i64 = 0
@@ -19,6 +22,7 @@ pub struct Rect {
     invariant x >= 0 and y >= 0 and width >= 0 and height >= 0
 }
 
+/// Inner padding insets on all four sides of a rectangle.
 pub struct Padding {
     pub top: i64 = 0
     pub right: i64 = 0
@@ -27,52 +31,62 @@ pub struct Padding {
     invariant top >= 0 and right >= 0 and bottom >= 0 and left >= 0
 }
 
+/// Outer horizontal and vertical margin for a layout.
 pub struct Margin {
     pub horizontal: i64 = 0
     pub vertical: i64 = 0
     invariant horizontal >= 0 and vertical >= 0
 }
 
+/// Horizontal text and title alignment within a region.
 pub enum Alignment {
     Left
     Center
     Right
 }
 
+/// Constructs a non-negative cell `Position`.
 pub fn position(col: i64, row: i64) -> Position
     requires col >= 0 and row >= 0
 {
     return Position { col: col, row: row }
 }
 
+/// Constructs a non-negative cell `Size`.
 pub fn size(cols: i64, rows: i64) -> Size
     requires cols >= 0 and rows >= 0
 {
     return Size { cols: cols, rows: rows }
 }
 
+/// Constructs a non-negative `Rect`.
 pub fn rect(x: i64, y: i64, width: i64, height: i64) -> Rect
     requires x >= 0 and y >= 0 and width >= 0 and height >= 0
 {
     return Rect { x: x, y: y, width: width, height: height }
 }
 
+/// Constructs a `Rect` at `(0, 0)` matching the given `Size`.
 pub fn rect_from_size(s: Size) -> Rect {
     return Rect { x: 0, y: 0, width: s.cols, height: s.rows }
 }
 
+/// Returns the area (`width * height`) of a rectangle in cells.
 pub fn rect_area(r: Rect) -> i64 {
     return r.width * r.height
 }
 
+/// Returns `true` if the rectangle has zero width or zero height.
 pub fn rect_is_empty(r: Rect) -> bool {
     return r.width == 0 or r.height == 0
 }
 
+/// Returns `true` if `pos` lies inside the half-open rectangle `r`.
 pub fn rect_contains(r: Rect, pos: Position) -> bool {
     return pos.col >= r.x and pos.col < r.x + r.width and pos.row >= r.y and pos.row < r.y + r.height
 }
 
+/// Returns the intersection of rectangles `a` and `b`, or an empty rectangle.
 pub fn rect_intersect(a: Rect, b: Rect) -> Rect {
     let x1 = a.x.max(b.x)
     let y1 = a.y.max(b.y)
@@ -84,6 +98,7 @@ pub fn rect_intersect(a: Rect, b: Rect) -> Rect {
     return Rect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 }
 }
 
+/// Returns the smallest rectangle enclosing both `a` and `b`.
 pub fn rect_union(a: Rect, b: Rect) -> Rect {
     if rect_is_empty(a) {
         return b
@@ -98,12 +113,14 @@ pub fn rect_union(a: Rect, b: Rect) -> Rect {
     return Rect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 }
 }
 
+/// Constructs uniform `Padding` with `value` on all four sides.
 pub fn padding_all(value: i64) -> Padding
     requires value >= 0
 {
     return Padding { top: value, right: value, bottom: value, left: value }
 }
 
+/// Constructs symmetric `Padding` with separate horizontal and vertical insets.
 pub fn padding_xy(horizontal: i64, vertical: i64) -> Padding
     requires horizontal >= 0 and vertical >= 0
 {

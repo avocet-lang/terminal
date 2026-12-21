@@ -1,4 +1,5 @@
 // Foreground/background colors and text style attributes.
+/// Terminal color supporting ANSI 16, xterm 256-color palette, and 24-bit RGB.
 pub enum Color {
     Reset
     Black
@@ -21,6 +22,7 @@ pub enum Color {
     Rgb(u8, u8, u8)
 }
 
+/// Text style attribute flags (SGR modifiers).
 pub struct Modifiers {
     pub bold: bool = false
     pub dim: bool = false
@@ -32,87 +34,102 @@ pub struct Modifiers {
     pub strikethrough: bool = false
 }
 
+/// Combined foreground color, background color, and text attribute modifiers.
 pub struct Style {
     pub fg: Color = Color.Reset
     pub bg: Color = Color.Reset
     pub modifiers: Modifiers = Modifiers {}
 }
 
+/// A text string paired with a `Style`.
 pub struct StyledText {
     pub text: str
     pub style: Style = Style {}
 }
 
+/// Returns the default unstyled `Style` (`Color.Reset` fg/bg, no modifiers).
 pub fn default_style() -> Style {
     return Style {}
 }
 
+/// Returns a copy of `s` with its foreground color set to `color`.
 pub fn fg(s: Style, color: Color) -> Style {
     let mut out = s
     out.fg = color
     return out
 }
 
+/// Returns a copy of `s` with its background color set to `color`.
 pub fn bg(s: Style, color: Color) -> Style {
     let mut out = s
     out.bg = color
     return out
 }
 
+/// Returns a copy of `s` with its modifiers replaced by `modifiers`.
 pub fn with_modifiers(s: Style, modifiers: Modifiers) -> Style {
     let mut out = s
     out.modifiers = modifiers
     return out
 }
 
+/// Enables the bold text modifier on `s`.
 pub fn bold(s: Style) -> Style {
     let mut out = s
     out.modifiers.bold = true
     return out
 }
 
+/// Enables the dim (faint) text modifier on `s`.
 pub fn dim(s: Style) -> Style {
     let mut out = s
     out.modifiers.dim = true
     return out
 }
 
+/// Enables the italic text modifier on `s`.
 pub fn italic(s: Style) -> Style {
     let mut out = s
     out.modifiers.italic = true
     return out
 }
 
+/// Enables the underline text modifier on `s`.
 pub fn underline(s: Style) -> Style {
     let mut out = s
     out.modifiers.underline = true
     return out
 }
 
+/// Enables the blink text modifier on `s`.
 pub fn blink(s: Style) -> Style {
     let mut out = s
     out.modifiers.blink = true
     return out
 }
 
+/// Enables the reverse video text modifier on `s`.
 pub fn reverse(s: Style) -> Style {
     let mut out = s
     out.modifiers.reverse = true
     return out
 }
 
+/// Enables the hidden (conceal) text modifier on `s`.
 pub fn hidden(s: Style) -> Style {
     let mut out = s
     out.modifiers.hidden = true
     return out
 }
 
+/// Enables the strikethrough text modifier on `s`.
 pub fn strikethrough(s: Style) -> Style {
     let mut out = s
     out.modifiers.strikethrough = true
     return out
 }
 
+/// Merges `overlay` onto `base`, overriding non-reset colors and OR-ing modifiers.
 pub fn merge(base: Style, overlay: Style) -> Style {
     let merged_fg = match overlay.fg {
         Color.Reset => base.fg
@@ -126,6 +143,7 @@ pub fn merge(base: Style, overlay: Style) -> Style {
     return Style { fg: merged_fg, bg: merged_bg, modifiers: mods }
 }
 
+/// Wraps `text` and `s` into a `StyledText` value.
 pub fn styled(text: str, s: Style) -> StyledText {
     return StyledText { text: text, style: s }
 }
@@ -153,6 +171,7 @@ fn hex_nibble(ch: str) -> i64? {
     }
 }
 
+/// Parses a hex color string (`"#RRGGBB"`, `"RRGGBB"`, `"#RGB"`, or `"RGB"`).
 pub fn color_from_hex(hex: str) -> Color? {
     let trimmed = hex.trim()
     let raw = if trimmed.starts_with("#") {
@@ -179,6 +198,7 @@ pub fn color_from_hex(hex: str) -> Color? {
     return none
 }
 
+/// Converts a 24-bit RGB color to the nearest xterm 256-color palette index.
 pub fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
     let ri = i64(r)
     let gi = i64(g)
@@ -205,6 +225,7 @@ fn sq_dist(r1: i64, g1: i64, b1: i64, r2: i64, g2: i64, b2: i64) -> i64 {
     return dr * dr + dg * dg + db * db
 }
 
+/// Converts a 24-bit RGB color to the nearest ANSI 16-color value.
 pub fn rgb_to_ansi16(r: u8, g: u8, b: u8) -> Color {
     let ri = i64(r)
     let gi = i64(g)
@@ -271,6 +292,7 @@ fn bg_code(color: Color) -> str? {
     }
 }
 
+/// Encodes `s` as an ANSI SGR escape sequence (empty string for default style).
 pub fn to_ansi(s: Style) -> str {
     let mut codes: [str] = []
     if s.modifiers.bold {
@@ -312,6 +334,7 @@ pub fn to_ansi(s: Style) -> str {
     return "\u{1B}[{joined}m"
 }
 
+/// Returns the ANSI SGR reset escape sequence (`"\u{1B}[0m"`).
 pub fn reset_ansi() -> str {
     return "\u{1B}[0m"
 }
@@ -320,6 +343,7 @@ fn is_csi_final(ch: str) -> bool {
     return ch >= "@" and ch <= "~"
 }
 
+/// Strips CSI, OSC, and ESC escape sequences from `text`.
 pub fn strip_ansi(text: str) -> str {
     let chars = text.chars()
     let mut out: [str] = []

@@ -4,6 +4,7 @@ use error
 use geometry
 use terminal
 
+/// Side information for a modifier key when supported by the backend.
 pub enum ModifierSide {
     Unpressed
     Left
@@ -12,6 +13,7 @@ pub enum ModifierSide {
     Unknown
 }
 
+/// Standalone left/right modifier key event code.
 pub enum ModifierKey {
     LeftShift
     RightShift
@@ -23,6 +25,7 @@ pub enum ModifierKey {
     RightMeta
 }
 
+/// Logical key code reported by a keyboard event.
 pub enum KeyCode {
     Char(str)
     Modifier(ModifierKey)
@@ -52,6 +55,7 @@ pub enum KeyCode {
     Unknown
 }
 
+/// Active modifier flags and optional left/right side metadata.
 pub struct KeyModifiers {
     pub shift: bool = false
     pub ctrl: bool = false
@@ -63,18 +67,21 @@ pub struct KeyModifiers {
     pub meta_side: ModifierSide = ModifierSide.Unpressed
 }
 
+/// Kind of keyboard event transition.
 pub enum KeyEventKind {
     Press
     Repeat
     Release
 }
 
+/// A decoded keyboard input event.
 pub struct KeyEvent {
     pub code: KeyCode
     pub modifiers: KeyModifiers = KeyModifiers {}
     pub kind: KeyEventKind = KeyEventKind.Press
 }
 
+/// Mouse button identifier.
 pub enum MouseButton {
     Left
     Middle
@@ -83,6 +90,7 @@ pub enum MouseButton {
     Forward
 }
 
+/// Kind of mouse action (press, release, drag, move, or scroll).
 pub enum MouseEventKind {
     Down(MouseButton)
     Up(MouseButton)
@@ -94,6 +102,7 @@ pub enum MouseEventKind {
     ScrollRight
 }
 
+/// A decoded mouse input event with zero-based position and multi-click count.
 pub struct MouseEvent {
     pub kind: MouseEventKind
     pub position: geometry.Position
@@ -102,6 +111,7 @@ pub struct MouseEvent {
     invariant click_count >= 0
 }
 
+/// Unified terminal input event.
 pub enum Event {
     Key(KeyEvent)
     Mouse(MouseEvent)
@@ -128,38 +138,47 @@ fn side_has_right(side: ModifierSide) -> bool {
     }
 }
 
+/// Returns `true` if the left Ctrl modifier is pressed.
 pub fn has_left_ctrl(modifiers: KeyModifiers) -> bool {
     return side_has_left(modifiers.ctrl_side)
 }
 
+/// Returns `true` if the right Ctrl modifier is pressed.
 pub fn has_right_ctrl(modifiers: KeyModifiers) -> bool {
     return side_has_right(modifiers.ctrl_side)
 }
 
+/// Returns `true` if the left Shift modifier is pressed.
 pub fn has_left_shift(modifiers: KeyModifiers) -> bool {
     return side_has_left(modifiers.shift_side)
 }
 
+/// Returns `true` if the right Shift modifier is pressed.
 pub fn has_right_shift(modifiers: KeyModifiers) -> bool {
     return side_has_right(modifiers.shift_side)
 }
 
+/// Returns `true` if the left Alt modifier is pressed.
 pub fn has_left_alt(modifiers: KeyModifiers) -> bool {
     return side_has_left(modifiers.alt_side)
 }
 
+/// Returns `true` if the right Alt modifier is pressed.
 pub fn has_right_alt(modifiers: KeyModifiers) -> bool {
     return side_has_right(modifiers.alt_side)
 }
 
+/// Returns `true` if the left Meta modifier is pressed.
 pub fn has_left_meta(modifiers: KeyModifiers) -> bool {
     return side_has_left(modifiers.meta_side)
 }
 
+/// Returns `true` if the right Meta modifier is pressed.
 pub fn has_right_meta(modifiers: KeyModifiers) -> bool {
     return side_has_right(modifiers.meta_side)
 }
 
+/// Returns `true` if `ev` represents `Ctrl+C`.
 pub fn is_ctrl_c(ev: Event) -> bool {
     match ev {
         Event.Key(key) => {
@@ -332,6 +351,7 @@ fn decode_last_event() -> Event {
 }
 
 // Synchronous & asynchronous event reading
+/// Blocks until the next terminal event arrives and returns it.
 pub fn read(term: mut terminal.Terminal) -> Result<Event, error.TerminalError> {
     let handle = terminal.handle_id(term)
     let ready = native.poll_event_raw(handle, -1)?
@@ -341,10 +361,12 @@ pub fn read(term: mut terminal.Terminal) -> Result<Event, error.TerminalError> {
     return Ok(decode_last_event())
 }
 
+/// Checks for a pending terminal event without blocking.
 pub fn try_read(term: mut terminal.Terminal) -> Result<Event?, error.TerminalError> {
     return poll(term, 0)
 }
 
+/// Waits up to `timeout_ms` milliseconds for the next terminal event.
 pub fn poll(term: mut terminal.Terminal, timeout_ms: i64) -> Result<Event?, error.TerminalError>
     requires timeout_ms >= 0
 {
@@ -360,9 +382,11 @@ pub fn poll(term: mut terminal.Terminal, timeout_ms: i64) -> Result<Event?, erro
 // lowering rejects `mut` parameters, `Result<Option<T>, E>`, and FFI/package calls (`E4017`).
 // Callers in `task.scope` can pair non-blocking `try_read` / short-timeout `poll` with
 // `task.sleep_ms` and `task.is_cancelled` until native async frames support FFI calls.
+/// Asynchronous event polling declaration (currently `extern` due to Avocet `E4017`).
 pub extern async fn poll_async(term: mut terminal.Terminal, timeout_ms: i64) -> Result<Event?, error.TerminalError>
     requires timeout_ms >= 0
 
+/// Asynchronous event reading declaration (currently `extern` due to Avocet `E4017`).
 pub extern async fn read_async(term: mut terminal.Terminal) -> Result<Event, error.TerminalError>
 
 test "event parser covers ANSI, Kitty left/right modifiers, SGR mouse, focus, and paste" {

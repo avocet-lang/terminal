@@ -3,11 +3,13 @@ use backend.native as native
 use error
 use terminal
 
+/// Target selection buffer for clipboard operations.
 pub enum ClipboardTarget {
     Clipboard
     Primary
 }
 
+/// Active clipboard backend implementation on the current platform.
 pub enum ClipboardBackend {
     Win32
     Wayland
@@ -16,6 +18,7 @@ pub enum ClipboardBackend {
     Unavailable
 }
 
+/// Feature capabilities reported by the active clipboard backend.
 pub struct ClipboardCapabilities {
     pub backend: ClipboardBackend
     pub can_read: bool
@@ -47,22 +50,27 @@ fn decode_backend(code: i32) -> ClipboardBackend {
     }
 }
 
+/// Reports the detected clipboard backend and its read/write capabilities.
 pub fn capabilities() -> ClipboardCapabilities {
     return ClipboardCapabilities { backend: decode_backend(native.clipboard_backend_code()), can_read: native.clipboard_can_read(), can_write: native.clipboard_can_write(), supports_primary: native.clipboard_supports_primary() }
 }
 
+/// Reads UTF-8 text from the specified clipboard target.
 pub fn get_text(target: ClipboardTarget = ClipboardTarget.Clipboard) -> Result<str, error.TerminalError> {
     return native.clipboard_get(target_code(target))
 }
 
+/// Writes UTF-8 text to the specified clipboard target.
 pub fn set_text(text: str, target: ClipboardTarget = ClipboardTarget.Clipboard) -> Result<(), error.TerminalError> {
     return native.clipboard_set(text, target_code(target))
 }
 
+/// Clears the contents of the specified clipboard target.
 pub fn clear(target: ClipboardTarget = ClipboardTarget.Clipboard) -> Result<(), error.TerminalError> {
     return native.clipboard_clear(target_code(target))
 }
 
+/// Reads UTF-8 text from the terminal clipboard using OSC 52 with a timeout.
 pub fn get_text_osc52(term: mut terminal.Terminal, timeout_ms: i64 = 500, target: ClipboardTarget = ClipboardTarget.Clipboard) -> Result<str, error.TerminalError>
     requires timeout_ms >= 0
 {
@@ -70,6 +78,7 @@ pub fn get_text_osc52(term: mut terminal.Terminal, timeout_ms: i64 = 500, target
     return native.clipboard_get_osc52(terminal.handle_id(term), timeout_ms, target_code(target))
 }
 
+/// Writes UTF-8 text to the terminal clipboard using OSC 52.
 pub fn set_text_osc52(term: mut terminal.Terminal, text: str, target: ClipboardTarget = ClipboardTarget.Clipboard) -> Result<(), error.TerminalError> {
     let encoded = native.base64_encode(text)?
     let sel = target_osc52_selector(target)

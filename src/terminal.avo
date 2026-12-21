@@ -4,12 +4,14 @@ use error
 use geometry
 use style
 
+/// Operating system platform reported by the native backend.
 pub enum Platform {
     Linux
     Windows
     Unknown
 }
 
+/// Maximum color depth supported by the current terminal environment.
 pub enum ColorSupport {
     Unsupported
     Ansi16
@@ -17,11 +19,13 @@ pub enum ColorSupport {
     TrueColor
 }
 
+/// Input processing mode of a terminal session.
 pub enum TerminalMode {
     Cooked
     Raw
 }
 
+/// Portion of the screen buffer to erase in `clear`.
 pub enum ClearMode {
     All
     FromCursorDown
@@ -29,17 +33,20 @@ pub enum ClearMode {
     PurgeHistory
 }
 
+/// Portion of the current line to erase in `clear_line`.
 pub enum LineClearMode {
     All
     FromCursorRight
     FromCursorLeft
 }
 
+/// Vertical scroll direction for `scroll`.
 pub enum ScrollDirection {
     Up
     Down
 }
 
+/// Detected feature capabilities of the current terminal session.
 pub struct Capabilities {
     pub platform: Platform
     pub is_tty: bool
@@ -52,6 +59,7 @@ pub struct Capabilities {
     pub supports_osc52: bool
 }
 
+/// Configuration options applied when opening a terminal session.
 pub struct TerminalConfig {
     pub raw_mode: bool = true
     pub alternate_screen: bool = false
@@ -62,6 +70,7 @@ pub struct TerminalConfig {
     pub enhanced_keyboard: bool = false
 }
 
+/// Handle owning an active terminal session and its saved OS state.
 pub struct Terminal {
     handle: i64
     mode: TerminalMode
@@ -74,6 +83,7 @@ pub struct Terminal {
 }
 
 // Session lifecycle & capabilities
+/// Returns the active operating system platform.
 pub fn platform() -> Platform {
     match native.platform_code() {
         1 => return Platform.Linux
@@ -82,22 +92,27 @@ pub fn platform() -> Platform {
     }
 }
 
+/// Returns `true` if standard input is attached to a TTY.
 pub fn is_stdin_tty() -> bool {
     return native.is_stdin_tty()
 }
 
+/// Returns `true` if standard output is attached to a TTY.
 pub fn is_stdout_tty() -> bool {
     return native.is_stdout_tty()
 }
 
+/// Returns `true` if standard error is attached to a TTY.
 pub fn is_stderr_tty() -> bool {
     return native.is_stderr_tty()
 }
 
+/// Returns `true` if both stdin and stdout are attached to a TTY.
 pub fn is_tty() -> bool {
     return is_stdin_tty() and is_stdout_tty()
 }
 
+/// Queries terminal feature capabilities for the current environment.
 pub fn capabilities() -> Capabilities {
     let tty = is_tty()
     let color = match native.detect_color_support() {
@@ -109,20 +124,24 @@ pub fn capabilities() -> Capabilities {
     return Capabilities { platform: platform(), is_tty: tty, color_support: color, supports_mouse: tty, supports_bracketed_paste: tty, supports_focus_events: tty, supports_enhanced_keyboard: native.detect_enhanced_keyboard(), supports_synchronized_output: native.detect_sync_output(), supports_osc52: native.detect_osc52() }
 }
 
+/// Returns the internal native session handle identifier for `term`.
 pub fn handle_id(term: Terminal) -> i64 {
     return term.handle
 }
 
+/// Opens a terminal session in cooked mode without requiring a TTY.
 pub fn open() -> Result<Terminal, error.TerminalError> {
     let handle = native.open(false)?
     return Ok(Terminal { handle: handle, mode: TerminalMode.Cooked, alternate_screen: false, cursor_hidden: false, mouse_enabled: false, bracketed_paste: false, focus_events: false, enhanced_keyboard: false })
 }
 
+/// Opens a terminal session and immediately enters raw mode. Pair with `defer terminal.restore(term)`.
 pub fn enter_raw() -> Result<Terminal, error.TerminalError> {
     let handle = native.open(true)?
     return Ok(Terminal { handle: handle, mode: TerminalMode.Raw, alternate_screen: false, cursor_hidden: false, mouse_enabled: false, bracketed_paste: false, focus_events: false, enhanced_keyboard: false })
 }
 
+/// Opens a terminal session and applies all options in `config`.
 pub fn open_with_config(config: TerminalConfig) -> Result<Terminal, error.TerminalError> {
     let mut term = if config.raw_mode {
         enter_raw()?
@@ -153,6 +172,7 @@ pub fn open_with_config(config: TerminalConfig) -> Result<Terminal, error.Termin
     return Ok(term)
 }
 
+/// Switches `term` between `Cooked` and `Raw` input modes.
 pub fn set_mode(term: mut Terminal, mode: TerminalMode) -> Result<(), error.TerminalError> {
     let raw = match mode {
         TerminalMode.Raw => true
@@ -163,6 +183,7 @@ pub fn set_mode(term: mut Terminal, mode: TerminalMode) -> Result<(), error.Term
     return Ok(())
 }
 
+/// Idempotently flushes output and restores all modified terminal modes and OS state.
 pub fn restore(term: mut Terminal) {
     native.restore(term.handle)
     term.mode = TerminalMode.Cooked
@@ -175,10 +196,12 @@ pub fn restore(term: mut Terminal) {
 }
 
 // Screen size & modes
+/// Queries the current terminal viewport size in cells.
 pub fn size(term: Terminal) -> Result<geometry.Size, error.TerminalError> {
     return native.query_size(term.handle)
 }
 
+/// Switches the terminal to the alternate screen buffer.
 pub fn enter_alternate_screen(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?1049h")?
     native.mark_alternate_screen(term.handle, true)
@@ -186,6 +209,7 @@ pub fn enter_alternate_screen(term: mut Terminal) -> Result<(), error.TerminalEr
     return Ok(())
 }
 
+/// Returns from the alternate screen buffer to the primary screen.
 pub fn leave_alternate_screen(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?1049l")?
     native.mark_alternate_screen(term.handle, false)
@@ -193,6 +217,7 @@ pub fn leave_alternate_screen(term: mut Terminal) -> Result<(), error.TerminalEr
     return Ok(())
 }
 
+/// Enables SGR 1006 mouse event reporting.
 pub fn enable_mouse(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1003h\u{1B}[?1006h")?
     native.mark_mouse_enabled(term.handle, true)
@@ -200,6 +225,7 @@ pub fn enable_mouse(term: mut Terminal) -> Result<(), error.TerminalError> {
     return Ok(())
 }
 
+/// Disables SGR 1006 mouse event reporting.
 pub fn disable_mouse(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?1006l\u{1B}[?1003l\u{1B}[?1002l\u{1B}[?1000l")?
     native.mark_mouse_enabled(term.handle, false)
@@ -207,6 +233,7 @@ pub fn disable_mouse(term: mut Terminal) -> Result<(), error.TerminalError> {
     return Ok(())
 }
 
+/// Enables bracketed paste mode (`CSI ? 2004 h`).
 pub fn enable_bracketed_paste(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?2004h")?
     native.mark_bracketed_paste(term.handle, true)
@@ -214,6 +241,7 @@ pub fn enable_bracketed_paste(term: mut Terminal) -> Result<(), error.TerminalEr
     return Ok(())
 }
 
+/// Disables bracketed paste mode (`CSI ? 2004 l`).
 pub fn disable_bracketed_paste(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?2004l")?
     native.mark_bracketed_paste(term.handle, false)
@@ -221,6 +249,7 @@ pub fn disable_bracketed_paste(term: mut Terminal) -> Result<(), error.TerminalE
     return Ok(())
 }
 
+/// Enables terminal focus gained/lost event reporting (`CSI ? 1004 h`).
 pub fn enable_focus_events(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?1004h")?
     native.mark_focus_events(term.handle, true)
@@ -228,6 +257,7 @@ pub fn enable_focus_events(term: mut Terminal) -> Result<(), error.TerminalError
     return Ok(())
 }
 
+/// Disables terminal focus event reporting (`CSI ? 1004 l`).
 pub fn disable_focus_events(term: mut Terminal) -> Result<(), error.TerminalError> {
     native.write_str(term.handle, "\u{1B}[?1004l")?
     native.mark_focus_events(term.handle, false)
@@ -235,6 +265,7 @@ pub fn disable_focus_events(term: mut Terminal) -> Result<(), error.TerminalErro
     return Ok(())
 }
 
+/// Enables enhanced keyboard reporting (Kitty Keyboard Protocol on Linux).
 pub fn enable_enhanced_keyboard(term: mut Terminal) -> Result<(), error.TerminalError> {
     // Push Kitty keyboard protocol flags (1=disambiguate, 2=event types, 8=all keys as escape codes => 11)
     // on non-Windows terminals. Windows receives native KEY_EVENT_RECORD via ReadConsoleInputW.
@@ -250,6 +281,7 @@ pub fn enable_enhanced_keyboard(term: mut Terminal) -> Result<(), error.Terminal
     return Ok(())
 }
 
+/// Disables enhanced keyboard reporting.
 pub fn disable_enhanced_keyboard(term: mut Terminal) -> Result<(), error.TerminalError> {
     let is_windows = match platform() {
         Platform.Windows => true
@@ -263,24 +295,29 @@ pub fn disable_enhanced_keyboard(term: mut Terminal) -> Result<(), error.Termina
     return Ok(())
 }
 
+/// Begins a DEC Mode 2026 synchronized output frame.
 pub fn begin_sync_update(term: mut Terminal) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, "\u{1B}[?2026h")
 }
 
+/// Ends a DEC Mode 2026 synchronized output frame.
 pub fn end_sync_update(term: mut Terminal) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, "\u{1B}[?2026l")
 }
 
 // Text I/O & active style control
+/// Applies the given text `Style` via ANSI SGR sequences.
 pub fn set_style(term: mut Terminal, s: style.Style) -> Result<(), error.TerminalError> {
     let seq = style.to_ansi(s)
     return native.write_str(term.handle, "{style.reset_ansi()}{seq}")
 }
 
+/// Resets all text colors and attribute modifiers to terminal defaults.
 pub fn reset_style(term: mut Terminal) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, style.reset_ansi())
 }
 
+/// Sets the foreground text color.
 pub fn set_fg(term: mut Terminal, color: style.Color) -> Result<(), error.TerminalError> {
     let seq = match color {
         style.Color.Reset => "\u{1B}[39m"
@@ -289,6 +326,7 @@ pub fn set_fg(term: mut Terminal, color: style.Color) -> Result<(), error.Termin
     return native.write_str(term.handle, seq)
 }
 
+/// Sets the background text color.
 pub fn set_bg(term: mut Terminal, color: style.Color) -> Result<(), error.TerminalError> {
     let seq = match color {
         style.Color.Reset => "\u{1B}[49m"
@@ -297,10 +335,12 @@ pub fn set_bg(term: mut Terminal, color: style.Color) -> Result<(), error.Termin
     return native.write_str(term.handle, seq)
 }
 
+/// Buffers UTF-8 `text` for output. Call `flush` to write to the terminal.
 pub fn write_text(term: mut Terminal, text: str) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, text)
 }
 
+/// Buffers `text` followed by a newline (`\r\n` in raw mode, `\n` otherwise).
 pub fn write_line(term: mut Terminal, text: str) -> Result<(), error.TerminalError> {
     let newline = match term.mode {
         TerminalMode.Raw => "\r\n"
@@ -309,6 +349,7 @@ pub fn write_line(term: mut Terminal, text: str) -> Result<(), error.TerminalErr
     return native.write_str(term.handle, "{text}{newline}")
 }
 
+/// Buffers `text` wrapped with `s` and an ANSI reset sequence.
 pub fn write_styled(term: mut Terminal, text: str, s: style.Style) -> Result<(), error.TerminalError> {
     let prefix = style.to_ansi(s)
     if prefix.is_empty() {
@@ -317,28 +358,34 @@ pub fn write_styled(term: mut Terminal, text: str, s: style.Style) -> Result<(),
     return native.write_str(term.handle, "{prefix}{text}{style.reset_ansi()}")
 }
 
+/// Buffers a `StyledText` item wrapped with its style and reset sequence.
 pub fn write_styled_text(term: mut Terminal, item: style.StyledText) -> Result<(), error.TerminalError> {
     return write_styled(term, item.text, item.style)
 }
 
+/// Buffers raw bytes for output.
 pub fn write_bytes(term: mut Terminal, bytes: [u8]) -> Result<(), error.TerminalError> {
     return native.write_bytes(term.handle, bytes)
 }
 
+/// Flushes all buffered output bytes to the underlying terminal stream.
 pub fn flush(term: mut Terminal) -> Result<(), error.TerminalError> {
     return native.flush(term.handle)
 }
 
+/// Reads a single UTF-8 character synchronously from the terminal.
 pub fn read_char(term: mut Terminal) -> Result<str?, error.TerminalError> {
     flush(term)?
     return native.read_char(term.handle)
 }
 
+/// Reads a line of text synchronously from the terminal.
 pub fn read_line(term: mut Terminal) -> Result<str?, error.TerminalError> {
     flush(term)?
     return native.read_line(term.handle, true)
 }
 
+/// Reads a line of secret input with echo disabled, optionally displaying `prompt`.
 pub fn read_password(term: mut Terminal, prompt: str = "") -> Result<str?, error.TerminalError> {
     if not prompt.is_empty() {
         write_text(term, prompt)?
@@ -375,34 +422,41 @@ fn scroll_seq(direction: ScrollDirection, lines: i64) -> str {
     }
 }
 
+/// Erases the terminal screen according to `mode`.
 pub fn clear(term: mut Terminal, mode: ClearMode) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, clear_seq(mode))
 }
 
+/// Erases part or all of the current line according to `mode`.
 pub fn clear_line(term: mut Terminal, mode: LineClearMode) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, line_clear_seq(mode))
 }
 
+/// Sets the vertical scrolling region using zero-based inclusive row bounds.
 pub fn set_scroll_region(term: mut Terminal, top: i64, bottom: i64) -> Result<(), error.TerminalError>
     requires top >= 0 and bottom >= top
 {
     return native.write_str(term.handle, "\u{1B}[{top + 1};{bottom + 1}r")
 }
 
+/// Resets the vertical scrolling region to the full screen height.
 pub fn reset_scroll_region(term: mut Terminal) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, "\u{1B}[r")
 }
 
+/// Scrolls the terminal buffer up or down by `lines` rows.
 pub fn scroll(term: mut Terminal, direction: ScrollDirection, lines: i64) -> Result<(), error.TerminalError>
     requires lines >= 0
 {
     return native.write_str(term.handle, scroll_seq(direction, lines))
 }
 
+/// Sets the terminal window title via OSC 0.
 pub fn set_title(term: mut Terminal, title: str) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, "\u{1B}]0;{title}\u{7}")
 }
 
+/// Emits the terminal bell character (`\u{7}`).
 pub fn bell(term: mut Terminal) -> Result<(), error.TerminalError> {
     return native.write_str(term.handle, "\u{7}")
 }

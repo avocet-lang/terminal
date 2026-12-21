@@ -14,18 +14,21 @@ use tui.buffer as buffer
 use tui.layout as layout
 use tui.widget as widget
 
-pub const VERSION: str = "0.1.0"
+/// Library semantic version string.
+pub const VERSION: str = "0.1.1"
 
+/// Returns the `terminal` package version string.
 pub fn version() -> str {
     return VERSION
 }
 
+/// Returns the active operating system platform detected by the native backend.
 pub fn active_platform() -> terminal.Platform {
     return terminal.platform()
 }
 
 test "terminal Phase 1 integration" {
-    assert version() == "0.1.0"
+    assert version() == "0.1.1"
     assert match active_platform() {
         terminal.Platform.Linux => true
         terminal.Platform.Windows => true

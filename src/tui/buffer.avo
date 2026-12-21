@@ -4,17 +4,20 @@ use geometry
 use style
 use terminal
 
+/// A single styled terminal cell in a `Buffer`.
 pub struct Cell {
     pub symbol: str = " "
     pub style: style.Style = style.Style {}
     pub skip: bool = false
 }
 
+/// A 2D grid of terminal cells covering `area`.
 pub struct Buffer {
     pub area: geometry.Rect
     pub cells: [Cell]
 }
 
+/// A single changed cell emitted by `diff`.
 pub struct CellDiff {
     pub col: i64
     pub row: i64
@@ -116,6 +119,7 @@ fn char_display_width(ch: str) -> i64 {
     return 1
 }
 
+/// Computes the terminal column display width of UTF-8 `text`.
 pub fn display_width(text: str) -> i64 {
     let mut total = 0
     for ch in text.chars() {
@@ -124,6 +128,7 @@ pub fn display_width(text: str) -> i64 {
     return total
 }
 
+/// Truncates `text` so its display width does not exceed `max_width`.
 pub fn truncate_to_width(text: str, max_width: i64) -> str
     requires max_width >= 0
 {
@@ -251,6 +256,7 @@ fn wrap_single_line(line: str, max_width: i64) -> [str] {
     return lines
 }
 
+/// Wraps `text` on word boundaries and display width, preserving explicit newlines.
 pub fn wrap_text(text: str, max_width: i64) -> [str]
     requires max_width >= 0
 {
@@ -312,6 +318,7 @@ fn cell_index(area: geometry.Rect, col: i64, row: i64) -> i64? {
     return Some((row - area.y) * area.width + (col - area.x))
 }
 
+/// Creates a blank `Buffer` covering `area`.
 pub fn new_buffer(area: geometry.Rect) -> Buffer {
     let total = geometry.rect_area(area)
     let mut cells: [Cell] = []
@@ -323,6 +330,7 @@ pub fn new_buffer(area: geometry.Rect) -> Buffer {
     return Buffer { area: area, cells: cells }
 }
 
+/// Resizes `buf` to `area`, preserving cells in the overlapping region.
 pub fn resize(buf: mut Buffer, area: geometry.Rect) {
     let old_area = buf.area
     let old_cells = buf.cells
@@ -345,6 +353,7 @@ pub fn resize(buf: mut Buffer, area: geometry.Rect) {
     buf.cells = next.cells
 }
 
+/// Clears every cell in `buf` to the default blank cell.
 pub fn clear(buf: mut Buffer) {
     let mut i = 0
     while i < buf.cells.len {
@@ -353,6 +362,7 @@ pub fn clear(buf: mut Buffer) {
     }
 }
 
+/// Clears cells inside `area` (clipped to `buf.area`).
 pub fn clear_area(buf: mut Buffer, area: geometry.Rect) {
     let overlap = geometry.rect_intersect(buf.area, area)
     if geometry.rect_is_empty(overlap) {
@@ -370,6 +380,7 @@ pub fn clear_area(buf: mut Buffer, area: geometry.Rect) {
     }
 }
 
+/// Returns the cell at zero-based `(col, row)`, or `none` if out of bounds.
 pub fn get_cell(buf: Buffer, col: i64, row: i64) -> Cell?
     requires col >= 0 and row >= 0
 {
@@ -405,6 +416,7 @@ fn clear_wide_neighbors(buf: mut Buffer, col: i64, row: i64) {
     }
 }
 
+/// Writes `cell` at `(col, row)`, clearing orphaned wide-character neighbors.
 pub fn set_cell(buf: mut Buffer, col: i64, row: i64, cell: Cell) -> bool
     requires col >= 0 and row >= 0
 {
@@ -418,6 +430,7 @@ pub fn set_cell(buf: mut Buffer, col: i64, row: i64, cell: Cell) -> bool
     }
 }
 
+/// Merges `s` into the style of all cells inside `area` without changing symbols.
 pub fn set_style(buf: mut Buffer, area: geometry.Rect, s: style.Style) {
     let overlap = geometry.rect_intersect(buf.area, area)
     if geometry.rect_is_empty(overlap) {
@@ -436,12 +449,14 @@ pub fn set_style(buf: mut Buffer, area: geometry.Rect, s: style.Style) {
     }
 }
 
+/// Writes unstyled UTF-8 `text` starting at `(col, row)` and returns display width written.
 pub fn write_text(buf: mut Buffer, col: i64, row: i64, text: str, max_width: i64) -> i64
     requires col >= 0 and row >= 0 and max_width >= 0
 {
     return write_styled(buf, col, row, text, style.default_style(), max_width)
 }
 
+/// Writes styled UTF-8 `text` starting at `(col, row)` and returns display width written.
 pub fn write_styled(buf: mut Buffer, col: i64, row: i64, text: str, s: style.Style, max_width: i64) -> i64
     requires col >= 0 and row >= 0 and max_width >= 0
 {
@@ -505,6 +520,7 @@ pub fn write_styled(buf: mut Buffer, col: i64, row: i64, text: str, s: style.Sty
     return used
 }
 
+/// Fills `area` (clipped to `buf.area`) with `symbol` and style `s`.
 pub fn fill_rect(buf: mut Buffer, area: geometry.Rect, symbol: str, s: style.Style) {
     let overlap = geometry.rect_intersect(buf.area, area)
     if geometry.rect_is_empty(overlap) {
@@ -528,6 +544,7 @@ pub fn fill_rect(buf: mut Buffer, area: geometry.Rect, symbol: str, s: style.Sty
 }
 
 // ---------- Diff & Renderer ----------
+/// Computes the minimal list of non-skip cells that differ between `previous` and `current`.
 pub fn diff(previous: Buffer, current: Buffer) -> [CellDiff] {
     let mut out: [CellDiff] = []
     let area = current.area
@@ -598,6 +615,7 @@ fn encode_diff_ansi(diffs: [CellDiff]) -> str {
     return parts.join("")
 }
 
+/// Emits `diffs` to `term` using DEC synchronized output and minimal ANSI sequences.
 pub fn render_diff(term: mut terminal.Terminal, diffs: [CellDiff]) -> Result<(), error.TerminalError> {
     if diffs.is_empty() {
         return Ok(())
@@ -612,6 +630,7 @@ pub fn render_diff(term: mut terminal.Terminal, diffs: [CellDiff]) -> Result<(),
     return terminal.flush(term)
 }
 
+/// Renders every non-skip cell in `buf` to `term`.
 pub fn render_full(term: mut terminal.Terminal, buf: Buffer) -> Result<(), error.TerminalError> {
     let mut all: [CellDiff] = []
     let area = buf.area

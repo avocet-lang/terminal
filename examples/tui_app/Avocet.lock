@@ -7,7 +7,7 @@ lockfile_version = 1
 name = "terminal"
 version = "0.1.0"
 source = "path:../.."
-checksum = "sha256:4a8050d3c88b6570224a1c757a9fe8d455221f71bbda6a809ead11e8a0f6af6a"
+checksum = "sha256:055d6e0b4d1f2c47ee3927158ec0daf65e4acb7685d317c9ca2df59877431ed9"
 dependencies = []
 
 [[package]]

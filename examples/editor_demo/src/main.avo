@@ -1,0 +1,465 @@
+// Example showcasing TextArea, TextInput selection, RichLine, Tree, Paragraph scrollbar,
+// mouse click-to-focus, clipboard copy/cut/paste, and Modal focus scoping.
+use terminal.clipboard as clipboard
+use terminal.error as error
+use terminal.event as event
+use terminal.geometry as geometry
+use terminal.style as style
+use terminal.tui.app as app
+use terminal.tui.buffer as buffer
+use terminal.tui.layout as layout
+use terminal.tui.widget as ui
+
+struct EditorState {
+    title: ui.TextInputState
+    editor: ui.TextAreaState
+    preview_scroll: i64 = 0
+    tree_items: [ui.TreeItem] = []
+    tree_state: ui.ListState = ui.ListState { selected: Some(0) }
+    focus: ui.FocusOrder = ui.FocusOrder {}
+    show_modal: bool = false
+    status: str = "Click any pane to focus | F2: WrapMode | F3: Line# | F4: Modal | Ctrl+Q: Quit"
+}
+
+fn active_focus_id(order: ui.FocusOrder) -> str {
+    match order.active {
+        Some(f) => return f.id
+        none => return ""
+    }
+}
+
+fn wrap_label(mode: ui.WrapMode) -> str {
+    match mode {
+        ui.WrapMode.Word => return "Word"
+        ui.WrapMode.Char => return "Char"
+        ui.WrapMode.NoWrap => return "NoWrap"
+    }
+}
+
+fn next_wrap_mode(mode: ui.WrapMode) -> ui.WrapMode {
+    match mode {
+        ui.WrapMode.Word => return ui.WrapMode.Char
+        ui.WrapMode.Char => return ui.WrapMode.NoWrap
+        ui.WrapMode.NoWrap => return ui.WrapMode.Word
+    }
+}
+
+fn initial_state() -> EditorState {
+    let sample = "# terminal 0.1.1 Demo\n\n이 예제는 새로 추가된 위젯과 상호작용 기능을 시연합니다:\n- TextArea: 멀티라인, 줄 번호, Word/Char/NoWrap, 다중 행 선택\n- TextInput: 단어 이동/삭제, Shift/Ctrl+Shift 선택, Ctrl+A\n- 마우스: 클릭 포커스, 드래그 선택, 더블/트리플클릭, 휠 스크롤\n- Tree: 방향키/클릭 선택, Enter로 펼침/접힘\n- Paragraph: 세로 스크롤바 자동 표시\n- Modal: focus_scope 및 배경 클릭 닫기\n\nTry typing Korean (한글) or selecting across multiple lines!\nLine 12 for scrolling preview...\nLine 13 for scrolling preview...\nLine 14 for scrolling preview...\nLine 15 for scrolling preview..."
+    let items = [ui.TreeItem { label: "src", depth: 0, has_children: true, expanded: true }, ui.TreeItem { label: "lib.avo", depth: 1 }, ui.TreeItem { label: "tui", depth: 1, has_children: true, expanded: true }, ui.TreeItem { label: "widget.avo", depth: 2 }, ui.TreeItem { label: "app.avo", depth: 2 }, ui.TreeItem { label: "docs", depth: 0, has_children: true, expanded: false }]
+    let order = ui.FocusOrder { ids: [ui.FocusId { id: "title" }, ui.FocusId { id: "editor" }, ui.FocusId { id: "tree" }, ui.FocusId { id: "preview" }], active: Some(ui.FocusId { id: "editor" }) }
+    return EditorState { title: ui.TextInputState { value: "notes.md", cursor: 8, placeholder: "Document title...", focused: false }, editor: ui.TextAreaState { value: sample, cursor: 0, placeholder: "Start typing...", focused: true, show_line_numbers: true, wrap: ui.WrapMode.Word }, tree_items: items, focus: order }
+}
+
+fn sync_focus(state: EditorState) -> EditorState {
+    let mut s = state
+    let fid = active_focus_id(s.focus)
+    s.title = ui.TextInputState { value: s.title.value, cursor: s.title.cursor, placeholder: s.title.placeholder, focused: fid == "title" and not s.show_modal, selection_start: s.title.selection_start }
+    s.editor = ui.TextAreaState { value: s.editor.value, cursor: s.editor.cursor, scroll_row: s.editor.scroll_row, scroll_col: s.editor.scroll_col, desired_col: s.editor.desired_col, placeholder: s.editor.placeholder, focused: fid == "editor" and not s.show_modal, selection_start: s.editor.selection_start, show_line_numbers: s.editor.show_line_numbers, wrap: s.editor.wrap }
+    return s
+}
+
+fn pane_border_style(is_active: bool) -> style.Style {
+    if is_active {
+        return style.bold(style.fg(style.default_style(), style.Color.Rgb(80, 220, 160)))
+    }
+    return style.fg(style.default_style(), style.Color.Rgb(90, 120, 160))
+}
+
+fn build_tree(state: EditorState) -> ui.Node<i64> {
+    let fid = active_focus_id(state.focus)
+    let accent = style.bold(style.fg(style.default_style(), style.Color.Rgb(80, 220, 160)))
+    let header = ui.rich_text<i64>([ui.span(" terminal 0.1.1 ", style.bold(style.bg(style.fg(style.default_style(), style.Color.Black), style.Color.Rgb(80, 220, 160)))), ui.span("  Focus: ", style.dim(style.default_style())), ui.span(fid, accent), ui.span("  Wrap: ", style.dim(style.default_style())), ui.span(wrap_label(state.editor.wrap), style.fg(style.default_style(), style.Color.Cyan)), ui.span("  Lines: ", style.dim(style.default_style())), ui.span(if state.editor.show_line_numbers {
+        "ON"
+    } else {
+        "OFF"
+    }, style.fg(style.default_style(), style.Color.Yellow))])
+
+    let title_box: ui.Node<i64> = ui.block_with(ui.Block { title: Some("Title (TextInput — Ctrl+Left/Right, Shift+Select, DblClick)"), border: ui.BorderStyle.Rounded, border_style: pane_border_style(fid == "title") }, [ui.focusable(ui.FocusId { id: "title" }, ui.text_input(state.title))])
+
+    let editor_box: ui.Node<i64> = ui.block_with(ui.Block { title: Some("Editor (TextArea — Mouse Drag, Wheel, Ctrl+C/X/V/A)"), border: ui.BorderStyle.Rounded, border_style: pane_border_style(fid == "editor") }, [ui.focusable(ui.FocusId { id: "editor" }, ui.text_area(state.editor))])
+
+    let tree_box: ui.Node<i64> = ui.block_with(ui.Block { title: Some("Files (Tree)"), border: ui.BorderStyle.Rounded, border_style: pane_border_style(fid == "tree") }, [ui.focusable(ui.FocusId { id: "tree" }, ui.tree(state.tree_items, state.tree_state))])
+
+    let preview_box: ui.Node<i64> = ui.block_with(ui.Block { title: Some("Preview (Paragraph + Scrollbar)"), border: ui.BorderStyle.Rounded, border_style: pane_border_style(fid == "preview") }, [ui.focusable(ui.FocusId { id: "preview" }, ui.paragraph(ui.Paragraph { text: state.editor.value, wrap: state.editor.wrap, scroll_offset: state.preview_scroll, show_scrollbar: true }))])
+
+    let right_col: ui.Node<i64> = ui.column_with(layout.Layout { constraints: [layout.Constraint.Percentage(45), layout.Constraint.Fill(1)], spacing: 0 }, [tree_box, preview_box])
+
+    let main_row: ui.Node<i64> = ui.row_with(layout.Layout { constraints: [layout.Constraint.Percentage(65), layout.Constraint.Fill(1)], spacing: 1 }, [editor_box, right_col])
+
+    let footer: ui.Node<i64> = ui.styled_text(state.status, style.dim(style.default_style()))
+
+    let base = ui.padding(geometry.padding_xy(1, 0), ui.column_with(layout.Layout { constraints: [layout.Constraint.Fixed(1), layout.Constraint.Fixed(3), layout.Constraint.Fill(1), layout.Constraint.Fixed(1)], spacing: 0 }, [header, title_box, main_row, footer]))
+
+    if state.show_modal {
+        let help = ui.paragraph<i64>(ui.Paragraph { text: "단축키 안내:\n\n- Tab / Shift+Tab : 포커스 이동\n- F2 : TextArea 줄바꿈 모드 전환 (Word/Char/NoWrap)\n- F3 : 줄 번호 표시 토글\n- F4 : 도움말 모달 열기/닫기\n- Ctrl+C / Ctrl+X / Ctrl+V : 복사 / 잘라내기 / 붙여넣기\n- Ctrl+Q : 종료\n\n모달 바깥(어두운 영역)을 클릭하면 닫힙니다.", wrap: ui.WrapMode.Word })
+        let m = ui.modal(ui.Modal { title: Some("Editor Demo Help"), width: layout.Constraint.Percentage(64), height: layout.Constraint.Fixed(13), backdrop_style: style.dim(style.default_style()) }, ui.column([help, ui.focusable(ui.FocusId { id: "modal_close" }, ui.button("Close (Esc / Click outside)", 1, true, accent))]))
+        return ui.column([base, m])
+    }
+    return base
+}
+
+fn find_hit_area(hits: [ui.HitRegion], id: str) -> geometry.Rect? {
+    let mut i = hits.len - 1
+    while i >= 0 {
+        if hits[i].id.id == id {
+            return Some(hits[i].area)
+        }
+        i -= 1
+    }
+    return none
+}
+
+fn copy_active_selection(state: EditorState) -> EditorState {
+    let mut s = state
+    let fid = active_focus_id(s.focus)
+    let maybe_sel = if fid == "title" {
+        ui.text_input_selected_text(s.title)
+    } else if fid == "editor" {
+        ui.text_area_selected_text(s.editor)
+    } else {
+        none
+    }
+    match maybe_sel {
+        Some(txt) => match clipboard.set_text(txt) {
+            Ok(_) => {
+                s.status = "Copied {txt.chars().len} chars to clipboard"
+            }
+            Err(e) => {
+                s.status = "Clipboard copy failed: {e}"
+            }
+        }
+        none => {
+            s.status = "Nothing selected to copy"
+        }
+    }
+    return s
+}
+
+fn cut_active_selection(state: EditorState) -> EditorState {
+    let mut s = state
+    let fid = active_focus_id(s.focus)
+    if fid == "title" {
+        let (next_ti, maybe_sel) = ui.text_input_cut(s.title)
+        match maybe_sel {
+            Some(txt) => {
+                s.title = next_ti
+                match clipboard.set_text(txt) {
+                    Ok(_) => {
+                        s.status = "Cut {txt.chars().len} chars to clipboard"
+                    }
+                    Err(e) => {
+                        s.status = "Cut locally (clipboard failed: {e})"
+                    }
+                }
+            }
+            none => {
+                s.status = "Nothing selected to cut"
+            }
+        }
+    } else if fid == "editor" {
+        let (next_ta, maybe_sel) = ui.text_area_cut(s.editor)
+        match maybe_sel {
+            Some(txt) => {
+                s.editor = next_ta
+                match clipboard.set_text(txt) {
+                    Ok(_) => {
+                        s.status = "Cut {txt.chars().len} chars to clipboard"
+                    }
+                    Err(e) => {
+                        s.status = "Cut locally (clipboard failed: {e})"
+                    }
+                }
+            }
+            none => {
+                s.status = "Nothing selected to cut"
+            }
+        }
+    }
+    return s
+}
+
+fn paste_into_active(state: EditorState) -> EditorState {
+    let mut s = state
+    let fid = active_focus_id(s.focus)
+    match clipboard.get_text() {
+        Ok(txt) => {
+            if fid == "title" {
+                s.title = ui.text_input_insert(s.title, txt.replace("\r\n", " ").replace("\n", " "))
+                s.status = "Pasted into Title"
+            } else if fid == "editor" {
+                s.editor = ui.text_area_insert(s.editor, txt)
+                s.status = "Pasted into Editor"
+            }
+        }
+        Err(e) => {
+            s.status = "Clipboard paste failed: {e}"
+        }
+    }
+    return s
+}
+
+fn toggle_tree_item(state: EditorState, idx: i64) -> EditorState {
+    let mut s = state
+    if idx >= 0 and idx < s.tree_items.len {
+        let it = s.tree_items[idx]
+        if it.has_children {
+            s.tree_items[idx] = ui.TreeItem { label: it.label, depth: it.depth, has_children: true, expanded: not it.expanded, style: it.style }
+        }
+    }
+    return s
+}
+
+fn run_demo() -> Result<(), error.TerminalError> {
+    let mut sess = app.begin(app.AppConfig { tick_rate_ms: 33 })?
+    defer app.end(sess)
+
+    let mut state = sync_focus(initial_state())
+    let mut running = true
+
+    while running {
+        let tree = build_tree(state)
+        let rr = app.render_tree(sess, tree)?
+
+        match app.next_event(sess)? {
+            Some(ev) => {
+                match ev {
+                    event.Event.Paste(txt) => {
+                        let fid = active_focus_id(state.focus)
+                        if not state.show_modal {
+                            if fid == "title" {
+                                state.title = ui.text_input_insert(state.title, txt.replace("\r\n", " ").replace("\n", " "))
+                            } else if fid == "editor" {
+                                state.editor = ui.text_area_insert(state.editor, txt)
+                            }
+                        }
+                    }
+                    event.Event.Mouse(m) => {
+                        if state.show_modal {
+                            let modal_spec = ui.Modal { title: Some("Editor Demo Help"), width: layout.Constraint.Percentage(64), height: layout.Constraint.Fixed(13), backdrop_style: style.dim(style.default_style()) }
+                            match m.kind {
+                                event.MouseEventKind.Down(event.MouseButton.Left) => {
+                                    if ui.hit_modal_backdrop(app.area(sess), modal_spec, m.position) {
+                                        state.show_modal = false
+                                        state = sync_focus(state)
+                                        state.status = "Modal closed (backdrop click)"
+                                    } else {
+                                        match app.dispatch_click(sess, tree, ev) {
+                                            Some(_) => {
+                                                state.show_modal = false
+                                                state = sync_focus(state)
+                                            }
+                                            none => {}
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else {
+                            state.focus = app.dispatch_focus(rr.hits, state.focus, ev)
+                            state = sync_focus(state)
+
+                            match find_hit_area(rr.hits, "title") {
+                                Some(ta) => {
+                                    state.title = ui.text_input_handle_mouse(state.title, ta, m)
+                                }
+                                none => {}
+                            }
+                            match find_hit_area(rr.hits, "editor") {
+                                Some(ea) => {
+                                    state.editor = ui.text_area_handle_mouse(state.editor, ea, m)
+                                }
+                                none => {}
+                            }
+                            match find_hit_area(rr.hits, "tree") {
+                                Some(tr_area) => {
+                                    match m.kind {
+                                        event.MouseEventKind.Down(event.MouseButton.Left) => match ui.hit_list_index(tr_area, state.tree_state, state.tree_items.len, m.position) {
+                                            Some(idx) => {
+                                                state.tree_state = ui.ListState { selected: Some(idx), scroll_offset: state.tree_state.scroll_offset }
+                                                state = toggle_tree_item(state, idx)
+                                            }
+                                            none => {}
+                                        }
+                                        event.MouseEventKind.ScrollUp => {
+                                            if geometry.rect_contains(tr_area, m.position) {
+                                                state.tree_state = ui.list_scroll_by(state.tree_state, state.tree_items.len, -1)
+                                            }
+                                        }
+                                        event.MouseEventKind.ScrollDown => {
+                                            if geometry.rect_contains(tr_area, m.position) {
+                                                state.tree_state = ui.list_scroll_by(state.tree_state, state.tree_items.len, 1)
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                none => {}
+                            }
+                            match find_hit_area(rr.hits, "preview") {
+                                Some(pa) => {
+                                    let pspec = ui.Paragraph { text: state.editor.value, wrap: state.editor.wrap, scroll_offset: state.preview_scroll, show_scrollbar: true }
+                                    match m.kind {
+                                        event.MouseEventKind.ScrollUp => {
+                                            if geometry.rect_contains(pa, m.position) {
+                                                state.preview_scroll = ui.paragraph_scroll_by(pspec, pa.width, pa.height, -1).scroll_offset
+                                            }
+                                        }
+                                        event.MouseEventKind.ScrollDown => {
+                                            if geometry.rect_contains(pa, m.position) {
+                                                state.preview_scroll = ui.paragraph_scroll_by(pspec, pa.width, pa.height, 1).scroll_offset
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                none => {}
+                            }
+                        }
+                    }
+                    event.Event.Key(k) => {
+                        let is_press = match k.kind {
+                            event.KeyEventKind.Release => false
+                            _ => true
+                        }
+                        if is_press {
+                            let is_ctrl_q = k.modifiers.ctrl and match k.code {
+                                event.KeyCode.Char(c) => c == "q" or c == "Q"
+                                _ => false
+                            }
+                            let is_ctrl_c = k.modifiers.ctrl and match k.code {
+                                event.KeyCode.Char(c) => c == "c" or c == "C"
+                                _ => false
+                            }
+                            let is_ctrl_x = k.modifiers.ctrl and match k.code {
+                                event.KeyCode.Char(c) => c == "x" or c == "X"
+                                _ => false
+                            }
+                            let is_ctrl_v = k.modifiers.ctrl and match k.code {
+                                event.KeyCode.Char(c) => c == "v" or c == "V"
+                                _ => false
+                            }
+
+                            if is_ctrl_q {
+                                running = false
+                            } else if state.show_modal {
+                                match k.code {
+                                    event.KeyCode.Esc => {
+                                        state.show_modal = false
+                                        state = sync_focus(state)
+                                    }
+                                    event.KeyCode.Enter => {
+                                        state.show_modal = false
+                                        state = sync_focus(state)
+                                    }
+                                    event.KeyCode.Function(4) => {
+                                        state.show_modal = false
+                                        state = sync_focus(state)
+                                    }
+                                    _ => {}
+                                }
+                            } else if is_ctrl_c {
+                                state = copy_active_selection(state)
+                            } else if is_ctrl_x {
+                                state = cut_active_selection(state)
+                            } else if is_ctrl_v {
+                                state = paste_into_active(state)
+                            } else {
+                                match k.code {
+                                    event.KeyCode.Tab => {
+                                        state.focus = ui.focus_next(state.focus)
+                                        state = sync_focus(state)
+                                    }
+                                    event.KeyCode.BackTab => {
+                                        state.focus = ui.focus_prev(state.focus)
+                                        state = sync_focus(state)
+                                    }
+                                    event.KeyCode.Function(2) => {
+                                        state.editor = ui.TextAreaState { value: state.editor.value, cursor: state.editor.cursor, scroll_row: 0, scroll_col: 0, desired_col: none, placeholder: state.editor.placeholder, focused: state.editor.focused, selection_start: state.editor.selection_start, show_line_numbers: state.editor.show_line_numbers, wrap: next_wrap_mode(state.editor.wrap) }
+                                        state.status = "WrapMode: {wrap_label(state.editor.wrap)}"
+                                    }
+                                    event.KeyCode.Function(3) => {
+                                        state.editor = ui.TextAreaState { value: state.editor.value, cursor: state.editor.cursor, scroll_row: state.editor.scroll_row, scroll_col: state.editor.scroll_col, desired_col: state.editor.desired_col, placeholder: state.editor.placeholder, focused: state.editor.focused, selection_start: state.editor.selection_start, show_line_numbers: not state.editor.show_line_numbers, wrap: state.editor.wrap }
+                                        state.status = "Line numbers toggled"
+                                    }
+                                    event.KeyCode.Function(4) => {
+                                        state.show_modal = true
+                                        state = sync_focus(state)
+                                    }
+                                    _ => {
+                                        let fid = active_focus_id(state.focus)
+                                        if fid == "title" {
+                                            state.title = ui.text_input_handle_key(state.title, k)
+                                        } else if fid == "editor" {
+                                            let vh = match find_hit_area(rr.hits, "editor") {
+                                                Some(ea) => ea.height
+                                                none => 10
+                                            }
+                                            state.editor = ui.text_area_handle_key(state.editor, k, vh)
+                                            match find_hit_area(rr.hits, "editor") {
+                                                Some(ea) => {
+                                                    state.editor = ui.text_area_ensure_cursor_visible(state.editor, ea)
+                                                }
+                                                none => {}
+                                            }
+                                        } else if fid == "tree" {
+                                            match k.code {
+                                                event.KeyCode.Up => {
+                                                    state.tree_state = ui.list_select_prev(state.tree_state, state.tree_items.len)
+                                                }
+                                                event.KeyCode.Down => {
+                                                    state.tree_state = ui.list_select_next(state.tree_state, state.tree_items.len)
+                                                }
+                                                event.KeyCode.Enter => match state.tree_state.selected {
+                                                    Some(idx) => {
+                                                        state = toggle_tree_item(state, idx)
+                                                    }
+                                                    none => {}
+                                                }
+                                                _ => {}
+                                            }
+                                        } else if fid == "preview" {
+                                            let p_area = match find_hit_area(rr.hits, "preview") {
+                                                Some(pa) => pa
+                                                none => geometry.rect(0, 0, 20, 8)
+                                            }
+                                            let pspec = ui.Paragraph { text: state.editor.value, wrap: state.editor.wrap, scroll_offset: state.preview_scroll, show_scrollbar: true }
+                                            match k.code {
+                                                event.KeyCode.Up => {
+                                                    state.preview_scroll = ui.paragraph_scroll_by(pspec, p_area.width, p_area.height, -1).scroll_offset
+                                                }
+                                                event.KeyCode.Down => {
+                                                    state.preview_scroll = ui.paragraph_scroll_by(pspec, p_area.width, p_area.height, 1).scroll_offset
+                                                }
+                                                event.KeyCode.PageUp => {
+                                                    state.preview_scroll = ui.paragraph_scroll_by(pspec, p_area.width, p_area.height, -p_area.height).scroll_offset
+                                                }
+                                                event.KeyCode.PageDown => {
+                                                    state.preview_scroll = ui.paragraph_scroll_by(pspec, p_area.width, p_area.height, p_area.height).scroll_offset
+                                                }
+                                                _ => {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            none => {}
+        }
+    }
+    return Ok(())
+}
+
+pub fn main() -> i32 {
+    match run_demo() {
+        Ok(_) => return 0
+        Err(err) => {
+            std.io.eprintln("editor_demo error: {err}")
+            return 1
+        }
+    }
+}
