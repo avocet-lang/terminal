@@ -36,4 +36,4 @@ avocet run
 | `F2` | `WrapMode` 전환 (`Word` → `Char` → `NoWrap`) |
 | `F3` | `TextArea` 줄 번호 표시 토글 |
 | `F4` | 도움말 모달 열기 / 닫기 |
-| `Ctrl+Q` | 종료 |
+| `Esc` | 모달 닫기 / 종료 (`Ctrl+Q`도 지원) |

@@ -18,7 +18,6 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#define AT_EXPORT __declspec(dllexport)
 #else
 #include <errno.h>
 #include <fcntl.h>
@@ -29,7 +28,6 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
-#define AT_EXPORT __attribute__((visibility("default")))
 #endif
 
 // Error kind constants matching src/error.avo TerminalErrorKind

@@ -1,3 +1,5 @@
 PROMPTS.md
 native/lib/
 target/
+.avocet/
+/**/Avocet.lock

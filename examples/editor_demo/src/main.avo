@@ -18,7 +18,7 @@ struct EditorState {
     tree_state: ui.ListState = ui.ListState { selected: Some(0) }
     focus: ui.FocusOrder = ui.FocusOrder {}
     show_modal: bool = false
-    status: str = "Click any pane to focus | F2: WrapMode | F3: Line# | F4: Modal | Ctrl+Q: Quit"
+    status: str = "Click any pane to focus | F2: WrapMode | F3: Line# | F4: Modal | Esc: Quit"
 }
 
 fn active_focus_id(order: ui.FocusOrder) -> str {
@@ -92,7 +92,7 @@ fn build_tree(state: EditorState) -> ui.Node<i64> {
     let base = ui.padding(geometry.padding_xy(1, 0), ui.column_with(layout.Layout { constraints: [layout.Constraint.Fixed(1), layout.Constraint.Fixed(3), layout.Constraint.Fill(1), layout.Constraint.Fixed(1)], spacing: 0 }, [header, title_box, main_row, footer]))
 
     if state.show_modal {
-        let help = ui.paragraph<i64>(ui.Paragraph { text: "단축키 안내:\n\n- Tab / Shift+Tab : 포커스 이동\n- F2 : TextArea 줄바꿈 모드 전환 (Word/Char/NoWrap)\n- F3 : 줄 번호 표시 토글\n- F4 : 도움말 모달 열기/닫기\n- Ctrl+C / Ctrl+X / Ctrl+V : 복사 / 잘라내기 / 붙여넣기\n- Ctrl+Q : 종료\n\n모달 바깥(어두운 영역)을 클릭하면 닫힙니다.", wrap: ui.WrapMode.Word })
+        let help = ui.paragraph<i64>(ui.Paragraph { text: "단축키 안내:\n\n- Tab / Shift+Tab : 포커스 이동\n- F2 : TextArea 줄바꿈 모드 전환 (Word/Char/NoWrap)\n- F3 : 줄 번호 표시 토글\n- F4 : 도움말 모달 열기/닫기\n- Ctrl+C / Ctrl+X / Ctrl+V : 복사 / 잘라내기 / 붙여넣기\n- Esc : 모달 닫기 / 종료 (Ctrl+Q도 지원)\n\n모달 바깥(어두운 영역)을 클릭하면 닫힙니다.", wrap: ui.WrapMode.Word })
         let m = ui.modal(ui.Modal { title: Some("Editor Demo Help"), width: layout.Constraint.Percentage(64), height: layout.Constraint.Fixed(13), backdrop_style: style.dim(style.default_style()) }, ui.column([help, ui.focusable(ui.FocusId { id: "modal_close" }, ui.button("Close (Esc / Click outside)", 1, true, accent))]))
         return ui.column([base, m])
     }
@@ -366,6 +366,9 @@ fn run_demo() -> Result<(), error.TerminalError> {
                                 state = paste_into_active(state)
                             } else {
                                 match k.code {
+                                    event.KeyCode.Esc => {
+                                        running = false
+                                    }
                                     event.KeyCode.Tab => {
                                         state.focus = ui.focus_next(state.focus)
                                         state = sync_focus(state)
